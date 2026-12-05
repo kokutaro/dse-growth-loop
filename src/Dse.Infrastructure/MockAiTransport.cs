@@ -33,7 +33,9 @@ public sealed class MockAiTransport : IAiTransport
             input["evidence"] = new JsonArray(cells.Select(p => { var e=p.Value!.DeepClone().AsObject();e["id"]=p.Key;return (JsonNode)e; }).ToArray());
         var evidenceIds = input["evidence"]!.AsArray().Select(x => x!["id"]!.GetValue<string>()).ToArray();
         JsonObject content;
-        if (operation == "structureWorkbook")
+        if (operation == "structure" && input["structurePolicy"]?.GetValue<string>() == ProfilePipeline.WordEvidencePromptVersion)
+            content = new() { ["evidenceId"] = evidenceIds.Single() };
+        else if (operation == "structureWorkbook")
             content = new() { ["sections"] = new JsonArray(new JsonObject { ["kind"] = "context", ["evidenceIds"] = Dse.Domain.RecordJson.Array(evidenceIds), ["startEvidenceId"] = null, ["endEvidenceId"] = null, ["precision"] = "unknown", ["endState"]="unknown" }) };
         else if (operation == "extractSkills")
         {

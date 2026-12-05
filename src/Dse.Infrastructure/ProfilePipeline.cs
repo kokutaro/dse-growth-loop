@@ -16,6 +16,7 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
 {
     public const int MaxFragments = 20;
     public const string PromptVersion = "profile-v1";
+    internal const string WordEvidencePromptVersion = "profile-word-evidence-v1";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static JsonNode Node<T>(T value) => JsonSerializer.SerializeToNode(value, Json)!;
     private static string Id(string prefix, string text) => prefix + OfficeExtractor.Hash(Encoding.UTF8.GetBytes(text));
@@ -194,10 +195,11 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                 string? structureRun = null;
                 if (group.Count() == 1 && span.Value["location"]?["type"]?.GetValue<string>() == "paragraph" && period.Precision == "unknown")
                 {
-                    var structured = await structurer.StructureAsync(new(actor, job.Text("id"), PromptVersion, Retriever.TaxonomyVersion, job.Number("aggregateVersion"), [reference], []) {PipelineStage="structure:"+span.Value.Text("id")}, text, ct);
+                    var structurePrompt = version.Value.Text("mediaType") == OfficeExtractor.WordMime ? WordEvidencePromptVersion : PromptVersion;
+                    var structured = await structurer.StructureAsync(new(actor, job.Text("id"), structurePrompt, Retriever.TaxonomyVersion, job.Number("aggregateVersion"), [reference], []) {PipelineStage="structure:"+span.Value.Text("id")}, text, ct);
                     structureRun = structured.RunId;
                     if (structured.Status != AiStatus.Succeeded || structured.Value is null) throw Failure(structured.Status, structured.Failure);
-                    // Evidence IDs alone are insufficient. Require extractive claims to match the cited text.
+                    // Require one current, original-source-backed selection. The Word codec fills the text locally; legacy adapters must still prove grounding.
                     if (structured.Value.Items.Length == 0 || structured.Value.Items.Any(i => string.IsNullOrWhiteSpace(i.Text) || !text.Contains(i.Text, StringComparison.Ordinal) ||
                         i.EvidenceIds.Length != 1 || i.EvidenceIds[0] != reference.Id)) throw new DomainException(422, "UNGROUNDED_EXTRACTION");
                 }
