@@ -74,6 +74,93 @@ public partial class AiTests
     }
 
     [Theory]
+    [InlineData(false, "verbatim")]
+    [InlineData(true, "verbatim")]
+    [InlineData(false, "rewritten")]
+    [InlineData(true, "rewritten")]
+    [InlineData(false, "other_actor")]
+    [InlineData(true, "other_actor")]
+    public async Task Split_single_sentence_keeps_original_verb_and_never_stitches_source(bool workbook, string sample)
+    {
+        const string period = "春ごろから半年ほど、";
+        const string first = "棚札の番号を照合し";
+        const string second = "差分一覧を作成した";
+        const string otherActor = "差分一覧は別の担当者が作成した";
+        var source = sample == "other_actor"
+            ? $"棚札の番号は照合したが、{otherActor}。"
+            : $"{period}{first}、{second}。";
+        (string Raw, string Basis)[] response = sample switch
+        {
+            "verbatim" => [(first, "experience"), (second, "experience")],
+            "rewritten" => [($"{first}た", "experience"), ($"{period}{second}", "experience")],
+            _ => [("棚札の番号は照合した", "experience"), (otherActor, "not_experience")]
+        };
+        var store = new MemoryRecordStore();
+        await DemoRecords.SeedAsync(store, "demo", default);
+        var unit = (await new MemoryProjectionRepository(store).FindAsync(new([], [], ["dummy"]), IdentityResolver.Demo.Search, default))[0];
+        var reference = unit.EvidenceRefs![0];
+        var partition = RecordPartition.Catalog("demo");
+        var span = (await store.ReadAsync(partition, reference.Id, default))!;
+        span.Value["text"] = source;
+        await store.CommitAsync(partition, [RecordWrite.Replace(span.Value, span.ETag)], default);
+
+        var handler = new Handler(async (req, ct) =>
+        {
+            var body = JsonNode.Parse(await req.Content!.ReadAsStringAsync(ct))!;
+            var system = body["messages"]![0]!["content"]!.GetValue<string>();
+            Assert.Contains("exact contiguous substring", system);
+            Assert.Contains("preserving the original Japanese verb ending", system);
+            Assert.Contains("Do not paraphrase, repair conjugation, or join noncontiguous spans", system);
+            Assert.Contains("If the source says another person made the list", system);
+            Assert.Contains(first, system);
+            Assert.Contains(second, system);
+            var items = new JsonArray();
+            foreach (var (raw, basis) in response)
+            {
+                var item = new JsonObject
+                {
+                    ["raw"] = raw, ["normalizationCandidate"] = null,
+                    ["evidenceId"] = workbook ? "c0" : reference.Id,
+                    ["basis"] = basis, ["contentKind"] = "skill_statement"
+                };
+                if (!workbook) item["quote"] = source;
+                items.Add(item);
+            }
+            return Response(Foundry(new JsonObject { ["state"] = "extracted", ["items"] = items }.ToJsonString()));
+        });
+        using var ai = Service(Config(), store, handler);
+        var result = await ai.ExtractSkillsAsync(Context() with
+        {
+            Evidence = [reference],
+            PromptVersion = workbook ? WorkbookRules.CellSkillPrompt : SpecificSkillRules.ContextPrompt
+        }, source, default);
+        Assert.Equal(AiStatus.Succeeded, result.Status);
+        Assert.Equal(1, handler.Calls);
+        var skills = result.Value!;
+        if (sample == "rewritten")
+        {
+            Assert.Empty(skills.Items!);
+            Assert.Equal(response.Select(x => x.Raw), skills.RejectedItems!.Select(x => x.Item.Raw));
+            Assert.All(skills.RejectedItems!, x => Assert.Equal("raw_not_in_quote", x.Reason));
+            Assert.Empty(skills.SearchTerms);
+            return;
+        }
+
+        Assert.Null(skills.RejectedItems);
+        Assert.Equal(response, skills.Items!.Select(x => (x.Raw, x.Basis!)));
+        Assert.All(skills.Items!, x =>
+        {
+            Assert.Equal(source, x.Quote);
+            Assert.Equal(reference.Id, x.EvidenceId);
+        });
+        var personSkills = SpecificSkillRules.Assess(skills, new Dictionary<string, string> { [reference.Id] = source }, source, "person");
+        Assert.Equal(response.Where(x => x.Basis == "experience").Select(x => SpecificSkillRules.Normalize(x.Raw))
+            .Order(StringComparer.Ordinal), personSkills.SearchTerms);
+        if (sample == "other_actor")
+            Assert.DoesNotContain(SpecificSkillRules.Normalize(otherActor), personSkills.SearchTerms);
+    }
+
+    [Theory]
     [InlineData(false)][InlineData(true)]
     public async Task Specificity_prompt_requests_sufficient_context_but_never_backfills_a_saved_short_response(bool workbook)
     {

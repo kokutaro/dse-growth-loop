@@ -127,16 +127,14 @@ internal static class AiCodecs
     }
 
     private const string IndependentWorkInstructions =
-        "For performed work, emit one item per independently searchable action and object that the source establishes the person actually performed. " +
-        "Separate distinct actions even when they share a sentence, source cell, project, or workflow, and even when the result of one is used by another. " +
-        "Separate candidates may cite the same source evidence. Do not copy both independent actions into either raw. " +
-        "Do not split a single action at particles, conjunctions, or lists of people, locations, or objects. " +
-        "Keep purpose, conditions, means, and subordinate steps that describe one action with that action; do not turn them into separate experience. " +
-        "Keep a generic check with its implementation; split a performed check only when the source explicitly identifies what was checked beyond generic confirmation. Timing alone is not a check target. " +
-        "If an action cannot be supported on its own, do not invent a subject, object, result, or performance to make it separate. " +
-        "Examples (illustrative only): 「当番表に交代欄を追加し、交代申請の承認手順を改定した」 contains two independently searchable actions. " +
-        "「欠番を知らせる通知を設定した」 is one action: notifying is the purpose, not separately performed work. " +
-        "「帳票出力を実装して動作確認した」 is one item; 「帳票出力を実装し、対象が0件の場合に空のファイルが出ることを確認した」 is two. ";
+        "Emit one item per independently searchable action and object the person actually performed, even when the result of one is used by another. " +
+        "Separate candidates may cite the same source evidence. Do not split a single action at particles, conjunctions, or coordinated objects. " +
+        "Keep purpose, conditions, means, and subordinate steps with the action they describe. " +
+        "Keep a generic check with its implementation; split a check only when its target is explicit. Timing alone is not a check target. " +
+        "Copy each raw as one exact contiguous substring, preserving the original Japanese verb ending. Do not paraphrase, repair conjugation, or join noncontiguous spans. " +
+        "Keep shared project dates in the full evidence, not glued onto later actions. Never drop a condition, negation, or change of actor to assert experience; use uncertain if needed. " +
+        "Example: from 「春ごろから半年ほど、棚札の番号を照合し、差分一覧を作成した。」 copy 「棚札の番号を照合し」 and 「差分一覧を作成した」 as two raw values with the whole sentence as evidence. " +
+        "If the source says another person made the list, it is not the subject's experience. ";
 
     internal static JsonObject FoundryContent(JsonObject body, AiModel model)
     {
