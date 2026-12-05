@@ -8,6 +8,72 @@ namespace Dse.Tests;
 public partial class AiTests
 {
     [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task Work_granularity_preserves_exact_candidates_and_shared_source(bool workbook, bool split)
+    {
+        const string implementation = "帳票をCSVに出力する機能を実装した";
+        const string check = "対象が0件のときにヘッダーが出ることを確認した";
+        var source = split ? $"{implementation}。{check}。" : $"{implementation}後、動作確認した。";
+        string[] expected = split ? [implementation, check] : [source];
+
+        var store = new MemoryRecordStore();
+        await DemoRecords.SeedAsync(store, "demo", default);
+        var unit = (await new MemoryProjectionRepository(store).FindAsync(new([], [], ["dummy"]), IdentityResolver.Demo.Search, default))[0];
+        var reference = unit.EvidenceRefs![0];
+        var partition = RecordPartition.Catalog("demo");
+        var span = (await store.ReadAsync(partition, reference.Id, default))!;
+        span.Value["text"] = source;
+        await store.CommitAsync(partition, [RecordWrite.Replace(span.Value, span.ETag)], default);
+
+        var handler = new Handler(async (req, ct) =>
+        {
+            var body = JsonNode.Parse(await req.Content!.ReadAsStringAsync(ct))!;
+            var system = body["messages"]![0]!["content"]!.GetValue<string>();
+            Assert.Contains("independently searchable action and object", system);
+            Assert.Contains("even when the result of one is used by another", system);
+            Assert.Contains("Keep purpose, conditions, means, and subordinate steps", system);
+            Assert.Contains("Keep a generic check with its implementation", system);
+            Assert.Contains("Timing alone is not a check target", system);
+            Assert.Contains("Separate candidates may cite the same source evidence", system);
+            Assert.Contains("Do not split a single action at particles", system);
+
+            var items = new JsonArray();
+            foreach (var raw in expected)
+            {
+                var item = new JsonObject
+                {
+                    ["raw"] = raw, ["normalizationCandidate"] = null,
+                    ["evidenceId"] = workbook ? "c0" : reference.Id,
+                    ["basis"] = "experience", ["contentKind"] = "skill_statement"
+                };
+                if (!workbook) item["quote"] = source;
+                items.Add(item);
+            }
+            return Response(Foundry(new JsonObject { ["state"] = "extracted", ["items"] = items }.ToJsonString()));
+        });
+
+        using var ai = Service(Config(), store, handler);
+        var result = await ai.ExtractSkillsAsync(Context() with
+        {
+            Evidence = [reference],
+            PromptVersion = workbook ? WorkbookRules.CellSkillPrompt : SpecificSkillRules.ContextPrompt
+        }, source, default);
+
+        Assert.Equal(AiStatus.Succeeded, result.Status);
+        Assert.Equal(1, handler.Calls);
+        Assert.Equal(expected, result.Value!.Items!.Select(item => item.Raw));
+        Assert.All(result.Value.Items!, item =>
+        {
+            Assert.Equal(source, item.Quote);
+            Assert.Equal(reference.Id, item.EvidenceId);
+            Assert.Equal("experience", item.Basis);
+        });
+    }
+
+    [Theory]
     [InlineData(false)][InlineData(true)]
     public async Task Specificity_prompt_requests_sufficient_context_but_never_backfills_a_saved_short_response(bool workbook)
     {
