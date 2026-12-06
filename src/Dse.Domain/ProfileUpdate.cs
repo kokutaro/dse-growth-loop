@@ -23,6 +23,13 @@ public sealed record ExperiencePeriod(string? Start, string? End, string Precisi
             if (Start is not null || End is not null || Months is not null) throw new ArgumentException("Invalid period");
             return;
         }
+        // A document may explicitly give an end day without a start. Retain it
+        // without inventing a start or deriving an experience duration.
+        if (Precision == "day" && Start is null && End is not null)
+        {
+            if (!DateOnly.TryParseExact(End, "yyyy-MM-dd", out _) || Months is not null) throw new ArgumentException("Invalid period");
+            return;
+        }
         if (Precision is not ("day" or "month" or "year") || !DateOnly.TryParseExact(Start, "yyyy-MM-dd", out var start))
             throw new ArgumentException("Invalid period");
         if ((Precision == "month" && start.Day != 1) || (Precision == "year" && (start.Month != 1 || start.Day != 1)))

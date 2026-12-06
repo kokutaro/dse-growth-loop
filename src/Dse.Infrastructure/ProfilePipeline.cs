@@ -15,6 +15,14 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
     IDecisionProvider decisions, IdentityResolver identities, IConfiguration config, TimeProvider clock, IConcreteSkillExtractor? skillExtractor = null, IWorkbookStructurer? workbookStructurer = null)
 {
     public const int MaxFragments = 20;
+    private static void SetWorkbookPeriod(JsonObject value, WorkbookPeriodResult period)
+    {
+        value["periodState"] = period.Warnings.Length == 0 ? "source_precision_resolved" : "source_precision_review";
+        value["periodWarnings"] = RecordJson.Array(period.Warnings);
+        value["periodEndState"] = period.EndState;
+        value["workbookPeriodVersion"] = WorkbookDates.Version;
+    }
+
     public const string PromptVersion = "profile-v1";
     internal const string WordEvidencePromptVersion = "profile-word-evidence-v1";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -209,13 +217,17 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                 var existing = department ? null : fragments.Find(x => x.Text("id") == fragmentId);
                 if (!expected.ContainsKey(fragmentId)) await Read(fragmentId);
                 var value = existing?.Copy() ?? RecordJson.New("experience", fragmentId, tenant, actor.PrincipalId, document.Value.Strings("scopeIds"), clock.GetUtcNow());
-                if (existing?.Text("confirmationState") is "self_corrected" or "self_confirmed")
+                var humanConfirmed = existing?.Text("confirmationState") is "self_corrected" or "self_confirmed";
+                if (humanConfirmed && existing is not null)
                 {
-                    if (existing.Text("description") != text || !JsonNode.DeepEquals(existing["period"], Node(period)))
+                    if (existing.Text("description") != text || !JsonNode.DeepEquals(existing["period"], Node(period)) ||
+                        workbookPeriod is not null && existing.Text("periodEndState") != workbookPeriod.EndState)
                     {
                         value["correctionState"] = "conflict";
                         value["pendingAiVersion"] = document.Value.Number("sourceVersion");
-                        value["pendingExtraction"] = new JsonObject { ["description"] = text, ["period"] = Node(period), ["evidenceRefs"] = Node(fragmentRefs) };
+                        var pending = new JsonObject { ["description"] = text, ["period"] = Node(period), ["evidenceRefs"] = Node(fragmentRefs) };
+                        if (workbookPeriod is not null) SetWorkbookPeriod(pending, workbookPeriod);
+                        value["pendingExtraction"] = pending;
                     }
                     else await RebindUnchangedEvidence(existing, value, text, fragmentRefs);
                 }
@@ -231,8 +243,7 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                 {
                     value["workbookSectionKind"] = sections[group.Key].Kind;
                     value["workbookStructureVersion"] = WorkbookRules.Version;
-                    value["periodState"] = workbookPeriod!.Warnings.Length==0?"source_precision_resolved":"source_precision_review";
-                    value["periodWarnings"]=RecordJson.Array(workbookPeriod.Warnings);value["periodEndState"]=workbookPeriod.EndState;value["workbookPeriodVersion"]=WorkbookDates.Version;
+                    if (!humanConfirmed) SetWorkbookPeriod(value, workbookPeriod!);
                     value["skillQuotePolicy"] = WorkbookRules.CellQuotePolicy;
                 }
                 value["personId"] = personId; value["documentId"] = document.Value.Text("id"); value["structureRunId"] = structureRun;
