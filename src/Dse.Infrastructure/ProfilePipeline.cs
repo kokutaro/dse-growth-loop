@@ -24,7 +24,7 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
     }
 
     public const string PromptVersion = "profile-v1";
-    internal const string WordEvidencePromptVersion = "profile-word-evidence-v1";
+    internal const string WordEvidencePromptVersion = "profile-word-evidence-v2";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static JsonNode Node<T>(T value) => JsonSerializer.SerializeToNode(value, Json)!;
     private static string Id(string prefix, string text) => prefix + OfficeExtractor.Hash(Encoding.UTF8.GetBytes(text));
@@ -390,9 +390,13 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                     content["accessVersion"]=document.Value.Number("accessVersion");content["processingMode"]=entity.Text("processingMode");SyntheticTestAccess.Mark(content,document.Value);Write(content);
                 }
                 await context.ReadAsync(partition,unitId,token);
+                // A source-backed plan, explicit non-execution, or qualification alone is not a work recommendation.
+                bool nonPracticeOnly = specific.SearchTerms.Length == 0 &&
+                    (specific.ContentTerms.Length > 0 || specific.Items is { Length: > 0 } items &&
+                        items.All(item => item.Basis is "knowledge" or "qualification" or "not_experience"));
                 var unit = new SearchUnit(unitId, entity.Text("id"), entity.Text("kind"), tenant, fragment.Text("id"),
                     department ? entity.Text("title") : entity.Text("displayName"), fragment.Text("description"), entity.Strings("scopeIds"), "active",
-                    fragment.Text("workbookSectionKind") != "context" && !(entity.Text("kind")=="person" && specific.ContentTerms.Length>0 && specific.SearchTerms.Length==0) && (department || entity["available"]!.GetValue<bool>()), Retriever.TaxonomyVersion,
+                    fragment.Text("workbookSectionKind") != "context" && !(entity.Text("kind") == "person" && nonPracticeOnly) && (department || entity["available"]!.GetValue<bool>()), Retriever.TaxonomyVersion,
                     answer.Choices.SelectMany(q => q.Value.Probabilities.Select(p => new CategoryProbability(q.Key, p.Key, p.Value))).ToArray(),
                     answer.Nouls.Select(p => new ExperienceSignal(p.Key, p.Value.YesProbability, p.Value.State switch { NoulState.Supported => "supported", NoulState.Unknown => "unknown", _ => "not_evaluated" })).ToArray(),
                     (fragment.Text("workbookSectionKind") is "project" or "context" ? specific.SearchTerms : ProfileExtraction.Terms(fragment.Text("description"))).Distinct().Order(StringComparer.Ordinal).Take(100).ToArray(),
