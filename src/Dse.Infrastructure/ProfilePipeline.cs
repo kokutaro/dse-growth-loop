@@ -326,15 +326,21 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
         foreach (var fragment in workbookOnly ? projectionFragments : projectionFragments.Append(entity))
         {
             var evidence = fragment["evidenceRefs"]!.Deserialize<EvidenceReference[]>(Json)!;
+            // Word-backed personal fragments and their person aggregate share this domain boundary.
+            // Workbook sections and department reports keep their explicitly budgeted legacy prompt.
+            bool wordProfile = !department && fragment.Text("workbookSectionKind") is not ("project" or "context");
+            var classificationPrompt = wordProfile ? WordProfileDomainClassification.Version : PromptVersion;
+            var domainQuestion = wordProfile ? WordProfileDomainClassification.Question() :
+                new ChoiceQuestion("domain", "state.textの経験分野を分類。根拠は訂正前の場合もある。Probabilityは年数・熟練度ではない。", ProfileExtraction.Domains);
             var fingerprint = Id("classification-", RecordJson.Canonical(new JsonObject { ["text"] = fragment.Text("description"), ["refs"] = Node(evidence),
-                ["prompt"] = PromptVersion, ["taxonomy"] = Retriever.TaxonomyVersion, ["mode"] = config["Ai:Mode"], ["model"] = config["Jev:Model"] ?? "mock-v1", ["entity"] = fragment.Text("id") }));
+                ["prompt"] = classificationPrompt, ["taxonomy"] = Retriever.TaxonomyVersion, ["mode"] = config["Ai:Mode"], ["model"] = config["Jev:Model"] ?? "mock-v1", ["entity"] = fragment.Text("id") }));
             var saved = await Read(fingerprint);
             Decisions answer;
             if (saved is not null) answer = saved.Value["decisions"]!.Deserialize<Decisions>(Json)!;
             else
             {
-                var result = await decisions.DecideAsync(new(actor, job.Text("id"), PromptVersion, Retriever.TaxonomyVersion, entity.Number("sourceVersion"), evidence, []) { PipelineStage="classify:"+fragment.Text("id"),WorkbookSectionKind=fragment.Text("workbookSectionKind") is {Length:>0} sectionKind?sectionKind:null }, fragment.Text("description"),
-                    [new("domain", "state.textの経験分野を分類。根拠は訂正前の場合もある。Probabilityは年数・熟練度ではない。", ProfileExtraction.Domains)],
+                var result = await decisions.DecideAsync(new(actor, job.Text("id"), classificationPrompt, Retriever.TaxonomyVersion, entity.Number("sourceVersion"), evidence, []) { PipelineStage="classify:"+fragment.Text("id"),WorkbookSectionKind=fragment.Text("workbookSectionKind") is {Length:>0} sectionKind?sectionKind:null }, fragment.Text("description"),
+                    [domainQuestion],
                     ProfileExtraction.Domains.Concat(new[] { new KeyValuePair<string, string>("handover", "引き継ぎ") }).Select(p => new NoulQuestion(p.Key, p.Value + "の経験がstate.textに明記されているか。根拠は本人訂正前の場合もある。", ProfileExtraction.HasDomainEvidence(fragment.Text("description"), p.Key))).ToArray(), ct);
                 if (result.Status != AiStatus.Succeeded || result.Value is null) throw Failure(result.Status, result.Failure);
                 answer = result.Value;
@@ -344,7 +350,7 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                 record["origin"] = config["Ai:Mode"] == "Mock" ? "mock" : "ai";
                 record["entityId"] = entity.Text("id"); record["unitId"] = fragment.Text("id"); record["decisions"] = Node(answer);
                 record["dataVersion"] = entity.Number("sourceVersion");
-                record["aiRunId"] = result.RunId; record["promptVersion"] = PromptVersion; record["taxonomyVersion"] = Retriever.TaxonomyVersion;
+                record["aiRunId"] = result.RunId; record["promptVersion"] = classificationPrompt; record["taxonomyVersion"] = Retriever.TaxonomyVersion;
                 record["evidenceRefs"] = Node(evidence); record["processingMode"] = entity.Text("processingMode");
                 Write(record);
             }
