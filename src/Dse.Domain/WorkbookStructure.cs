@@ -15,8 +15,8 @@ public interface IWorkbookStructurer
 }
 public static class WorkbookRules
 {
-    public const string Version = "workbook-context-v2";
-    public const string CellSkillPrompt = "specific-skills-cell-v4";
+    public const string Version = "workbook-context-v3";
+    public const string CellSkillPrompt = "specific-skills-cell-v7";
     /// <summary>原文セル全文を引用する保存契約。抽出プロンプトの更新とは分離する。</summary>
     public const string CellQuotePolicy = "specific-skills-cell-v1";
     public const int MaxEvidence = 100;
@@ -26,7 +26,7 @@ public static class WorkbookRules
             result.Sections.Any(s => s is null || s.Kind is not ("project" or "context") || s.EvidenceIds is null || s.EvidenceIds.Length == 0))
             throw new ArgumentException("Invalid workbook sections");
         if (result.Sections.Any(s => s.Precision is not ("unknown" or "month" or "day") || s.EndState is not (null or "dated" or "ongoing" or "unknown") ||
-            (s.EndState is "dated" or "ongoing") && s.EndEvidenceId is null || s.Kind=="context" && (s.EndState is "dated" or "ongoing") ||
+            s.Kind=="context" && (s.EndState is "dated" or "ongoing") ||
             s.StartEvidenceId is not null && !s.EvidenceIds.Contains(s.StartEvidenceId) ||
             s.EndEvidenceId is not null && !s.EvidenceIds.Contains(s.EndEvidenceId) ||
             s.Kind == "context" && (s.StartEvidenceId is not null || s.EndEvidenceId is not null)))

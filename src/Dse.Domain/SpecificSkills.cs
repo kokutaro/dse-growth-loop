@@ -32,7 +32,7 @@ public static class SpecificSkillRules
 {
     public const string Version = "specific-skills-v2";
     /// <summary>出力形式や既存検索の版を変えず、抽出指示とキャッシュを更新する。</summary>
-    public const string ContextPrompt = "specific-skills-context-v5";
+    public const string ContextPrompt = "specific-skills-context-v7";
     public const string ContextPolicy = "skill-context-v1";
     public static readonly string[] ContentKinds = ["skill_statement", "technology_list", "context", "uncertain"];
     public const string LegacyVersion = "specific-skills-v1";

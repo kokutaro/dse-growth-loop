@@ -15,7 +15,16 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
     IDecisionProvider decisions, IdentityResolver identities, IConfiguration config, TimeProvider clock, IConcreteSkillExtractor? skillExtractor = null, IWorkbookStructurer? workbookStructurer = null)
 {
     public const int MaxFragments = 20;
+    private static void SetWorkbookPeriod(JsonObject value, WorkbookPeriodResult period)
+    {
+        value["periodState"] = period.Warnings.Length == 0 ? "source_precision_resolved" : "source_precision_review";
+        value["periodWarnings"] = RecordJson.Array(period.Warnings);
+        value["periodEndState"] = period.EndState;
+        value["workbookPeriodVersion"] = WorkbookDates.Version;
+    }
+
     public const string PromptVersion = "profile-v1";
+    internal const string WordEvidencePromptVersion = "profile-word-evidence-v2";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static JsonNode Node<T>(T value) => JsonSerializer.SerializeToNode(value, Json)!;
     private static string Id(string prefix, string text) => prefix + OfficeExtractor.Hash(Encoding.UTF8.GetBytes(text));
@@ -194,10 +203,11 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                 string? structureRun = null;
                 if (group.Count() == 1 && span.Value["location"]?["type"]?.GetValue<string>() == "paragraph" && period.Precision == "unknown")
                 {
-                    var structured = await structurer.StructureAsync(new(actor, job.Text("id"), PromptVersion, Retriever.TaxonomyVersion, job.Number("aggregateVersion"), [reference], []) {PipelineStage="structure:"+span.Value.Text("id")}, text, ct);
+                    var structurePrompt = version.Value.Text("mediaType") == OfficeExtractor.WordMime ? WordEvidencePromptVersion : PromptVersion;
+                    var structured = await structurer.StructureAsync(new(actor, job.Text("id"), structurePrompt, Retriever.TaxonomyVersion, job.Number("aggregateVersion"), [reference], []) {PipelineStage="structure:"+span.Value.Text("id")}, text, ct);
                     structureRun = structured.RunId;
                     if (structured.Status != AiStatus.Succeeded || structured.Value is null) throw Failure(structured.Status, structured.Failure);
-                    // Evidence IDs alone are insufficient. Require extractive claims to match the cited text.
+                    // Require one current, original-source-backed selection. The Word codec fills the text locally; legacy adapters must still prove grounding.
                     if (structured.Value.Items.Length == 0 || structured.Value.Items.Any(i => string.IsNullOrWhiteSpace(i.Text) || !text.Contains(i.Text, StringComparison.Ordinal) ||
                         i.EvidenceIds.Length != 1 || i.EvidenceIds[0] != reference.Id)) throw new DomainException(422, "UNGROUNDED_EXTRACTION");
                 }
@@ -207,13 +217,17 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                 var existing = department ? null : fragments.Find(x => x.Text("id") == fragmentId);
                 if (!expected.ContainsKey(fragmentId)) await Read(fragmentId);
                 var value = existing?.Copy() ?? RecordJson.New("experience", fragmentId, tenant, actor.PrincipalId, document.Value.Strings("scopeIds"), clock.GetUtcNow());
-                if (existing?.Text("confirmationState") is "self_corrected" or "self_confirmed")
+                var humanConfirmed = existing?.Text("confirmationState") is "self_corrected" or "self_confirmed";
+                if (humanConfirmed && existing is not null)
                 {
-                    if (existing.Text("description") != text || !JsonNode.DeepEquals(existing["period"], Node(period)))
+                    if (existing.Text("description") != text || !JsonNode.DeepEquals(existing["period"], Node(period)) ||
+                        workbookPeriod is not null && existing.Text("periodEndState") != workbookPeriod.EndState)
                     {
                         value["correctionState"] = "conflict";
                         value["pendingAiVersion"] = document.Value.Number("sourceVersion");
-                        value["pendingExtraction"] = new JsonObject { ["description"] = text, ["period"] = Node(period), ["evidenceRefs"] = Node(fragmentRefs) };
+                        var pending = new JsonObject { ["description"] = text, ["period"] = Node(period), ["evidenceRefs"] = Node(fragmentRefs) };
+                        if (workbookPeriod is not null) SetWorkbookPeriod(pending, workbookPeriod);
+                        value["pendingExtraction"] = pending;
                     }
                     else await RebindUnchangedEvidence(existing, value, text, fragmentRefs);
                 }
@@ -229,8 +243,7 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                 {
                     value["workbookSectionKind"] = sections[group.Key].Kind;
                     value["workbookStructureVersion"] = WorkbookRules.Version;
-                    value["periodState"] = workbookPeriod!.Warnings.Length==0?"source_precision_resolved":"source_precision_review";
-                    value["periodWarnings"]=RecordJson.Array(workbookPeriod.Warnings);value["periodEndState"]=workbookPeriod.EndState;value["workbookPeriodVersion"]=WorkbookDates.Version;
+                    if (!humanConfirmed) SetWorkbookPeriod(value, workbookPeriod!);
                     value["skillQuotePolicy"] = WorkbookRules.CellQuotePolicy;
                 }
                 value["personId"] = personId; value["documentId"] = document.Value.Text("id"); value["structureRunId"] = structureRun;
@@ -313,15 +326,21 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
         foreach (var fragment in workbookOnly ? projectionFragments : projectionFragments.Append(entity))
         {
             var evidence = fragment["evidenceRefs"]!.Deserialize<EvidenceReference[]>(Json)!;
+            // Word-backed personal fragments and their person aggregate share this domain boundary.
+            // Workbook sections and department reports keep their explicitly budgeted legacy prompt.
+            bool wordProfile = !department && fragment.Text("workbookSectionKind") is not ("project" or "context");
+            var classificationPrompt = wordProfile ? WordProfileDomainClassification.Version : PromptVersion;
+            var domainQuestion = wordProfile ? WordProfileDomainClassification.Question() :
+                new ChoiceQuestion("domain", "state.textの経験分野を分類。根拠は訂正前の場合もある。Probabilityは年数・熟練度ではない。", ProfileExtraction.Domains);
             var fingerprint = Id("classification-", RecordJson.Canonical(new JsonObject { ["text"] = fragment.Text("description"), ["refs"] = Node(evidence),
-                ["prompt"] = PromptVersion, ["taxonomy"] = Retriever.TaxonomyVersion, ["mode"] = config["Ai:Mode"], ["model"] = config["Jev:Model"] ?? "mock-v1", ["entity"] = fragment.Text("id") }));
+                ["prompt"] = classificationPrompt, ["taxonomy"] = Retriever.TaxonomyVersion, ["mode"] = config["Ai:Mode"], ["model"] = config["Jev:Model"] ?? "mock-v1", ["entity"] = fragment.Text("id") }));
             var saved = await Read(fingerprint);
             Decisions answer;
             if (saved is not null) answer = saved.Value["decisions"]!.Deserialize<Decisions>(Json)!;
             else
             {
-                var result = await decisions.DecideAsync(new(actor, job.Text("id"), PromptVersion, Retriever.TaxonomyVersion, entity.Number("sourceVersion"), evidence, []) { PipelineStage="classify:"+fragment.Text("id"),WorkbookSectionKind=fragment.Text("workbookSectionKind") is {Length:>0} sectionKind?sectionKind:null }, fragment.Text("description"),
-                    [new("domain", "state.textの経験分野を分類。根拠は訂正前の場合もある。Probabilityは年数・熟練度ではない。", ProfileExtraction.Domains)],
+                var result = await decisions.DecideAsync(new(actor, job.Text("id"), classificationPrompt, Retriever.TaxonomyVersion, entity.Number("sourceVersion"), evidence, []) { PipelineStage="classify:"+fragment.Text("id"),WorkbookSectionKind=fragment.Text("workbookSectionKind") is {Length:>0} sectionKind?sectionKind:null }, fragment.Text("description"),
+                    [domainQuestion],
                     ProfileExtraction.Domains.Concat(new[] { new KeyValuePair<string, string>("handover", "引き継ぎ") }).Select(p => new NoulQuestion(p.Key, p.Value + "の経験がstate.textに明記されているか。根拠は本人訂正前の場合もある。", ProfileExtraction.HasDomainEvidence(fragment.Text("description"), p.Key))).ToArray(), ct);
                 if (result.Status != AiStatus.Succeeded || result.Value is null) throw Failure(result.Status, result.Failure);
                 answer = result.Value;
@@ -331,7 +350,7 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                 record["origin"] = config["Ai:Mode"] == "Mock" ? "mock" : "ai";
                 record["entityId"] = entity.Text("id"); record["unitId"] = fragment.Text("id"); record["decisions"] = Node(answer);
                 record["dataVersion"] = entity.Number("sourceVersion");
-                record["aiRunId"] = result.RunId; record["promptVersion"] = PromptVersion; record["taxonomyVersion"] = Retriever.TaxonomyVersion;
+                record["aiRunId"] = result.RunId; record["promptVersion"] = classificationPrompt; record["taxonomyVersion"] = Retriever.TaxonomyVersion;
                 record["evidenceRefs"] = Node(evidence); record["processingMode"] = entity.Text("processingMode");
                 Write(record);
             }
@@ -377,9 +396,13 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                     content["accessVersion"]=document.Value.Number("accessVersion");content["processingMode"]=entity.Text("processingMode");SyntheticTestAccess.Mark(content,document.Value);Write(content);
                 }
                 await context.ReadAsync(partition,unitId,token);
+                // A source-backed plan, explicit non-execution, or qualification alone is not a work recommendation.
+                bool nonPracticeOnly = specific.SearchTerms.Length == 0 &&
+                    (specific.ContentTerms.Length > 0 || specific.Items is { Length: > 0 } items &&
+                        items.All(item => item.Basis is "knowledge" or "qualification" or "not_experience"));
                 var unit = new SearchUnit(unitId, entity.Text("id"), entity.Text("kind"), tenant, fragment.Text("id"),
                     department ? entity.Text("title") : entity.Text("displayName"), fragment.Text("description"), entity.Strings("scopeIds"), "active",
-                    fragment.Text("workbookSectionKind") != "context" && !(entity.Text("kind")=="person" && specific.ContentTerms.Length>0 && specific.SearchTerms.Length==0) && (department || entity["available"]!.GetValue<bool>()), Retriever.TaxonomyVersion,
+                    fragment.Text("workbookSectionKind") != "context" && !(entity.Text("kind") == "person" && nonPracticeOnly) && (department || entity["available"]!.GetValue<bool>()), Retriever.TaxonomyVersion,
                     answer.Choices.SelectMany(q => q.Value.Probabilities.Select(p => new CategoryProbability(q.Key, p.Key, p.Value))).ToArray(),
                     answer.Nouls.Select(p => new ExperienceSignal(p.Key, p.Value.YesProbability, p.Value.State switch { NoulState.Supported => "supported", NoulState.Unknown => "unknown", _ => "not_evaluated" })).ToArray(),
                     (fragment.Text("workbookSectionKind") is "project" or "context" ? specific.SearchTerms : ProfileExtraction.Terms(fragment.Text("description"))).Distinct().Order(StringComparer.Ordinal).Take(100).ToArray(),

@@ -43,7 +43,7 @@ public class WorkbookDateSearchTests
         var day=WorkbookDates.Resolve(section,[Row("s","2023-07-01"),Row("e","2023-12-01")]);
         Assert.Equal(new ExperiencePeriod("2023-07-01","2023-12-01","day",5),day.Period);
         var mixed=WorkbookDates.Resolve(section,[Row("s","2023-07"),Row("e","2023-12-01")]);
-        Assert.Null(mixed.Period.Months);Assert.Contains("WORKBOOK_MIXED_DATE_PRECISION",mixed.Warnings);
+        Assert.Equal("unknown",mixed.EndState);Assert.Null(mixed.Period.End);Assert.Null(mixed.Period.Months);Assert.Contains("WORKBOOK_MIXED_DATE_PRECISION",mixed.Warnings);
     }
     [Fact]
     public void Ongoing_unknown_reversed_and_unreadable_end_never_use_today_or_guess_duration()
@@ -51,14 +51,107 @@ public class WorkbookDateSearchTests
         var section=new WorkbookSection("project",["s","e"]){StartEvidenceId="s",EndEvidenceId="e",Precision="month",EndState="ongoing"};
         var rows=new[]{Row("s","2024年1月"),Row("e","継続中")};
         var ongoing=WorkbookDates.Resolve(section,rows);Assert.Equal("ongoing",ongoing.EndState);Assert.Null(ongoing.Period.End);Assert.Null(ongoing.Period.Months);
-        Assert.Equal("unknown",WorkbookDates.Resolve(section with{EndState="unknown"},rows).EndState);
-        Assert.Equal("unknown",WorkbookDates.Resolve(section with{EndState="dated"},rows).EndState);
+        Assert.Equal("ongoing",WorkbookDates.Resolve(section with{EndState="unknown"},rows).EndState);
+        Assert.Equal("ongoing",WorkbookDates.Resolve(section with{EndState="dated"},rows).EndState);
         Assert.Equal("unknown",WorkbookDates.Resolve(section with{EndState="dated"},[Row("s","2025年1月"),Row("e","2024年1月")]).Period.Precision);
         Assert.Null(WorkbookDates.Read("2024-01-01",Cell("yyyy-mm-dd",state:"formula_cache_missing")).Value);
         Assert.Null(WorkbookDates.Read("2024-01-01",Cell("yyyy-mm-dd","e")).Value);
         WorkbookRules.Validate(new([section]),["s","e"],true);
         Assert.Throws<ArgumentException>(()=>WorkbookRules.Validate(new([section with{EndEvidenceId="foreign"}]),["s","e"],true));
     }
+    [Fact]
+    public void Explicit_end_is_recovered_when_model_omits_or_mislabels_it()
+    {
+        var section = new WorkbookSection("project", ["title", "header", "end"])
+            { EndState = "unknown" };
+        var rows = new[] {
+            Row("title", "製品マニュアル改訂", Cell("") with { Address = "K38" }),
+            Row("header", "終了日", Cell("") with { Address = "L40", MergeRange = "L40:M40" }),
+            Row("end", "2023-07-26", Cell("", "inlineStr") with { Address = "N40" }) };
+        var result = WorkbookDates.Resolve(section, rows);
+        Assert.Equal(new ExperiencePeriod(null, "2023-07-26", "day", null), result.Period);
+        Assert.Equal("dated", result.EndState);
+        Assert.Contains("WORKBOOK_END_FROM_LABELLED_SOURCE", result.Warnings);
+        var uncategorized = WorkbookDates.Resolve(section with { EndEvidenceId = "end" }, [rows[2]]);
+        Assert.Equal("unknown", uncategorized.EndState);
+        Assert.Null(uncategorized.Period.End);
+        Assert.Contains("WORKBOOK_END_STATE_CONFLICT", uncategorized.Warnings);
+    }
+
+    [Theory]
+    [InlineData("完了", "dated", "unknown")]
+    [InlineData("不明", "ongoing", "unknown")]
+    [InlineData("来月まで続く予定", "ongoing", "unknown")]
+    [InlineData("データ変換を継続中と報告した", "ongoing", "unknown")]
+    [InlineData("進行中", "unknown", "ongoing")]
+    public void End_state_uses_only_a_date_or_an_explicit_ongoing_value(string end, string hinted, string expected)
+    {
+        var section = new WorkbookSection("project", ["end"]) { EndEvidenceId = "end", EndState = hinted };
+        var actual = WorkbookDates.Resolve(section, [Row("end", end)]);
+        Assert.Equal(expected, actual.EndState);
+        Assert.Null(actual.Period.End);
+        Assert.Null(actual.Period.Months);
+    }
+
+    [Fact]
+    public void An_unsubstantiated_end_hint_does_not_discard_the_workbook_section()
+    {
+        var section = new WorkbookSection("project", ["work"]) { EndState = "dated" };
+        WorkbookRules.Validate(new([section]), ["work"], true);
+        var actual = WorkbookDates.Resolve(section, [Row("work", "試験機の調整")]);
+        Assert.Equal("unknown", actual.EndState);
+        Assert.Null(actual.Period.End);
+        Assert.Contains("WORKBOOK_END_UNRESOLVED", actual.Warnings);
+    }
+
+    [Theory]
+    [InlineData("案件開始日：2026-09-12")]
+    [InlineData("案件開始日：2026年9月")]
+    public void Explicit_reversed_labels_cannot_be_swapped_by_model(string start)
+    {
+        var section = new WorkbookSection("project", ["later", "earlier"])
+            { StartEvidenceId = "earlier", EndEvidenceId = "later", Precision = "day", EndState = "dated" };
+        var actual = WorkbookDates.Resolve(section,
+            [Row("later", start), Row("earlier", "案件終了日：2026-06-08")]);
+        Assert.Equal(new ExperiencePeriod(null, null, "unknown", null), actual.Period);
+        Assert.Equal("unknown", actual.EndState);
+        Assert.Contains("WORKBOOK_REVERSED_PERIOD", actual.Warnings);
+    }
+
+    [Fact]
+    public void Competing_end_labels_and_foreign_section_dates_do_not_fill_an_end()
+    {
+        var section = new WorkbookSection("project", ["a", "b"]) { EndState = "unknown", EndEvidenceId = "outside" };
+        var result = WorkbookDates.Resolve(section, [Row("a", "終了日: 2026-10-10"),
+            Row("b", "終了日: 2026-12-14"), Row("outside", "2023-04-04")]);
+        Assert.Equal("unknown", result.EndState);
+        Assert.Null(result.Period.End);
+        Assert.Contains("WORKBOOK_END_AMBIGUOUS", result.Warnings);
+        Assert.Null(WorkbookDates.Resolve(section with { EvidenceIds = ["a"] }, [Row("outside", "2023-04-04")]).Period.End);
+        var outsideSheet = WorkbookDates.Resolve(section with {EndEvidenceId = null}, [
+            Row("a", "終了日", Cell("") with { Address = "J5" }),
+            Row("b", "2026-01-30", Cell("") with { Address = "K5", Sheet = "別" })]);
+        Assert.Null(outsideSheet.Period.End);
+    }
+
+    [Fact]
+    public void End_only_day_preserves_date_but_cannot_claim_a_duration()
+    {
+        new ExperiencePeriod(null, "2024-11-22", "day", null).Validate();
+        Assert.Throws<ArgumentException>(() => new ExperiencePeriod(null, "2024-11-22", "day", 1).Validate());
+        Assert.Throws<ArgumentException>(() => new ExperiencePeriod(null, "2024-02-30", "day", null).Validate());
+    }
+
+    [Fact]
+    public void A_single_unlabelled_cell_cannot_be_both_endpoints()
+    {
+        var section = new WorkbookSection("project", ["only"]) { StartEvidenceId = "only", EndEvidenceId = "only", EndState = "dated" };
+        var result = WorkbookDates.Resolve(section, [Row("only", "2025-10-23")]);
+        Assert.Equal("unknown", result.EndState);
+        Assert.Equal(new ExperiencePeriod(null, null, "unknown", null), result.Period);
+        Assert.Contains("WORKBOOK_ENDPOINT_REUSED", result.Warnings);
+    }
+
     [Fact]
     public void Date_wire_preserves_original_text_and_supplies_shared_source_format_and_display_granularity()
     {
