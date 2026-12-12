@@ -210,6 +210,74 @@ public sealed class ProfilePipelineTests
         }
     }
 
+    [Theory]
+    [InlineData("2025-08-06", "2025-11-21", "dated", "2025-11-21")]
+    [InlineData("2025-08-06", "進行中", "ongoing", null)]
+    [InlineData("2025-08-06", "完了", "unknown", null)]
+    [InlineData("2025-08-06", "2025-06-13", "unknown", null)]
+    public async Task Workbook_upload_persists_source_backed_end_state_even_if_model_omits_end(
+        string start, string end, string expectedState, string? expectedEnd)
+    {
+        using var h = new IngestionHarness();
+        var sheet = $"""
+            <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+              <row r="44">
+                <c r="L44" t="inlineStr"><is><t>配管の漏れ点検表を改訂</t></is></c>
+                <c r="N44" t="inlineStr"><is><t>開始日：{start}</t></is></c>
+                <c r="Q44" t="inlineStr"><is><t>終了日：{end}</t></is></c>
+              </row>
+            </sheetData></worksheet>
+            """;
+        var upload = await h.Upload(bytes: OfficeFixtures.Package(true, sheet), excel: true);
+        Assert.True(await h.Processor.RunOnceAsync(default));
+        var ai = new PipelineAi { WorkbookFactory = c => new([new("project", c.Evidence.Select(e => e.Id).ToArray()) { EndState = "unknown" }]) };
+        var pipe = Create(h, ai);
+        await pipe.CommitAsync(await pipe.BuildAsync(await Enrichment(h, upload), default), [], default);
+        var partition = RecordPartition.Catalog("demo");
+        var person = (await h.Repo.ReadAsync(partition, "demo-person-01", default))!.Value;
+        var experience = (await h.Repo.ReadAsync(partition, Assert.Single(person.Strings("experienceIds")), default))!.Value;
+        Assert.Equal(expectedState, experience.Text("periodEndState"));
+        Assert.Equal(expectedEnd, experience["period"]!["end"]?.GetValue<string>());
+        Assert.Equal(WorkbookDates.Version, experience.Text("workbookPeriodVersion"));
+        Assert.Contains("終了日：" + end, experience.Text("description"));
+        Assert.Equal(3, experience["evidenceRefs"]!.AsArray().Count);
+        if (end == "2025-06-13") Assert.Contains("WORKBOOK_REVERSED_PERIOD", experience.Strings("periodWarnings"));
+    }
+
+    [Fact]
+    public async Task Workbook_reimport_keeps_confirmed_ending_and_records_conflicting_proposal()
+    {
+        using var h = new IngestionHarness();
+        var sheet = """
+            <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>
+               <row r="17"><c r="H17" t="inlineStr"><is><t>予備品を照合した</t></is></c></row>
+               <row r="18"><c r="H18" t="inlineStr"><is><t>2023-03-18</t></is></c></row>
+            </sheetData></worksheet>
+            """;
+        var upload = await h.Upload(bytes: OfficeFixtures.Package(true, sheet), excel: true);
+        await h.Processor.RunOnceAsync(default);
+        var initial = Create(h, new());
+        await initial.CommitAsync(await initial.BuildAsync(await Enrichment(h, upload), default), [], default);
+        var part = RecordPartition.Catalog("demo");
+        var person = (await h.Repo.ReadAsync(part, "demo-person-01", default))!;
+        var experienceId = Assert.Single(person.Value.Strings("experienceIds"));
+        var before = (await h.Repo.ReadAsync(part, experienceId, default))!.Value;
+        var service = new ProfileService(h.Repo, new(h.Repo), new(h.Repo, h.Clock));
+        await service.UpdateAsync(IdentityResolver.Demo, "demo-person-01", "manual-period-check-01", person.ETag,
+            new("本人確認済み", true, "correct", [new(experienceId, before.Text("description"), new(null, null, "unknown", null))]), default);
+        var spans = await Task.WhenAll(before["evidenceRefs"]!.AsArray().Select(x => h.Repo.ReadAsync(part, x!["id"]!.GetValue<string>(), default)));
+        var dateId = Assert.Single(spans, x => x!.Value.Text("text") == "2023-03-18")!.Value.Text("id");
+        var alternative = Create(h, new PipelineAi { WorkbookFactory = c => new([new("project", c.Evidence.Select(e => e.Id).ToArray())
+            { EndEvidenceId = dateId, EndState = "dated", Precision = "day" }]) });
+        await alternative.CommitAsync(await alternative.BuildAsync(await Enrichment(h, upload), default), [], default);
+        var after = (await h.Repo.ReadAsync(part, experienceId, default))!.Value;
+        Assert.Equal("unknown", after.Text("periodEndState"));
+        Assert.Null(after["period"]!["end"]);
+        Assert.Equal("conflict", after.Text("correctionState"));
+        Assert.Equal("dated", after["pendingExtraction"]!["periodEndState"]!.GetValue<string>());
+        Assert.Equal("2023-03-18", after["pendingExtraction"]!["period"]!["end"]!.GetValue<string>());
+    }
+
     internal static ProfilePipeline Create(IngestionHarness h, PipelineAi ai) => new(h.Repo, h.Store, new AccessFence(h.Repo), ai, ai,
         new IdentityResolver(new ConfigurationBuilder().Build()), new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Data:Mode"] = "Demo", ["Ai:Mode"] = "Mock" }).Build(), h.Clock);
 }

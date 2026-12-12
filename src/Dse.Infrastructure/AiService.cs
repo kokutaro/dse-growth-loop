@@ -22,7 +22,9 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
     public Task<AiResult<KnowledgeSummary>> DraftAsync(AiContext context, CancellationToken ct) =>
         RunAsync(context, "knowledgeDraft", "", [], [], (body, model, evidence, _) => AiCodecs.Knowledge(AiCodecs.FoundryContent(body, model), evidence), ct);
     public Task<AiResult<StructuredText>> StructureAsync(AiContext context, string text, CancellationToken ct) =>
-        RunAsync(context, "structure", text, [], [], (body, model, evidence, _) => AiCodecs.Structure(AiCodecs.FoundryContent(body, model), evidence), ct);
+        RunAsync(context, "structure", text, [], [], (body, model, evidence, _) => context.PromptVersion == ProfilePipeline.WordEvidencePromptVersion
+            ? AiCodecs.WordEvidence(AiCodecs.FoundryContent(body, model), evidence, text)
+            : AiCodecs.Structure(AiCodecs.FoundryContent(body, model), evidence), ct);
     public Task<AiResult<SpecificSkills>> ExtractSkillsAsync(AiContext context, string text, CancellationToken ct) =>
         RunAsync(context, "extractSkills", text, [], [], (body, model, evidence, _) => AiCodecs.Skills(AiCodecs.FoundryContent(body, model), evidence, context.PromptVersion == WorkbookRules.CellSkillPrompt,
             context.PromptVersion is SpecificSkillRules.ContextPrompt or WorkbookRules.CellSkillPrompt), ct);
@@ -154,6 +156,17 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
         var evidenceIds = context.Evidence.Select(x => x.Id).Concat(conversationEvidence.Select(x => x!["id"]!.GetValue<string>())).Concat(candidateEvidence.Values.SelectMany(x => x)).ToHashSet();
         if (evidenceIds.Count > 100 || snapshots.Distinct().Count() > 100) throw new ArgumentException("Too many AI sources");
         var input = new JsonObject { ["text"] = text, ["evidence"] = evidence, ["candidates"] = candidates };
+        if (operation == "structure" && context.PromptVersion == ProfilePipeline.WordEvidencePromptVersion)
+        {
+            // Compare the whole caller span with the currently authorized and versioned evidence.
+            // Send it only once, as an immutable choice rather than a text to regenerate.
+            if (context.Evidence.Length != 1 || evidence.Count != 1 || candidates.Count != 0 ||
+                string.IsNullOrWhiteSpace(text) || !string.Equals(evidence[0]!.AsObject().Text("text"), text, StringComparison.Ordinal))
+                throw new DomainException(409, "SOURCE_REVOKED");
+            input.Remove("text");
+            input["evidence"] = new JsonArray(new JsonObject { ["id"] = AiCodecs.WordParagraphChoice, ["text"] = text });
+            input["structurePolicy"] = ProfilePipeline.WordEvidencePromptVersion;
+        }
         if (operation == "extractSkills" && context.PromptVersion is SpecificSkillRules.ContextPrompt or WorkbookRules.CellSkillPrompt)
             input["skillContextPolicy"] = SpecificSkillRules.ContextPolicy;
         if (context.PromptVersion is WorkbookRules.Version or WorkbookRules.CellSkillPrompt || operation=="decide" && context.WorkbookSectionKind is not null)
@@ -176,6 +189,8 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
         var hashMaterial = new JsonObject { ["input"] = input.DeepClone(), ["choices"] = AiCodecs.Node(choices), ["nouls"] = AiCodecs.Node(nouls),
             ["snapshots"] = AiCodecs.Node(snapshots.Distinct().ToArray()), ["operation"] = operation, ["prompt"] = context.PromptVersion,
             ["taxonomy"] = context.TaxonomyVersion, ["dataVersion"] = context.DataVersion, ["membershipVersion"] = context.ChatMembershipVersion, ["lastSequence"] = context.ChatLastSequence };
+        if (operation == "structure" && context.PromptVersion == ProfilePipeline.WordEvidencePromptVersion)
+            hashMaterial["wordEvidenceRef"] = AiCodecs.Node(context.Evidence.Single());
         if(choices.Length>0)hashMaterial["choiceProbabilityVersion"]=ChoiceProbabilityRules.Version;
         if(context.PipelineStage is not null)
             hashMaterial["dictionaryVersion"]=(await preparationRepository.ReadAsync(RecordPartition.Catalog(actor.TenantId),SkillDictionaryService.HeadId,ct))?.Value.Number("version")??0;

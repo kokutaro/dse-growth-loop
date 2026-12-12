@@ -774,7 +774,8 @@
         "workbookStructureVersion": {
           "enum": [
             "workbook-context-v1",
-            "workbook-context-v2"
+            "workbook-context-v2",
+            "workbook-context-v3"
           ]
         },
         "generationParentId": {
@@ -1359,6 +1360,31 @@
                   "maxItems": 100,
                   "uniqueItems": true
                 },
+                "periodState": {
+                  "enum": [
+                    "source_precision_resolved",
+                    "source_precision_review"
+                  ]
+                },
+                "periodWarnings": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "periodEndState": {
+                  "enum": [
+                    "dated",
+                    "ongoing",
+                    "unknown"
+                  ]
+                },
+                "workbookPeriodVersion": {
+                  "enum": [
+                    "workbook-period-v1",
+                    "workbook-period-v2"
+                  ]
+                },
                 "removed": {
                   "type": "boolean"
                 }
@@ -1391,7 +1417,8 @@
         "workbookStructureVersion": {
           "enum": [
             "workbook-context-v1",
-            "workbook-context-v2"
+            "workbook-context-v2",
+            "workbook-context-v3"
           ]
         },
         "periodState": {
@@ -1422,7 +1449,10 @@
           ]
         },
         "workbookPeriodVersion": {
-          "const": "workbook-period-v1"
+          "enum": [
+            "workbook-period-v1",
+            "workbook-period-v2"
+          ]
         }
       },
       "required": [
@@ -4979,6 +5009,31 @@
                   "minItems": 1,
                   "maxItems": 100,
                   "uniqueItems": true
+                },
+                "periodState": {
+                  "enum": [
+                    "source_precision_resolved",
+                    "source_precision_review"
+                  ]
+                },
+                "periodWarnings": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "periodEndState": {
+                  "enum": [
+                    "dated",
+                    "ongoing",
+                    "unknown"
+                  ]
+                },
+                "workbookPeriodVersion": {
+                  "enum": [
+                    "workbook-period-v1",
+                    "workbook-period-v2"
+                  ]
                 },
                 "removed": {
                   "type": "boolean"
