@@ -2,5 +2,7 @@
   <ItemGroup>
     <ProjectReference Include="../Dse.Infrastructure/Dse.Infrastructure.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.12" />
+    <!-- JwtBearer resolves IdentityModel.Tokens, whose minimum is vulnerable (GHSA-jhxf-6qff-p2jg). -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 </Project>
