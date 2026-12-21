@@ -1,3 +1,4 @@
+import { Search } from "lucide-react";
 import { SkillDetails, type SpecificSkills } from "./specific-skills";
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -301,7 +302,7 @@ function App() {
             )}
             {!result && !error && !resultStale && (
               <div className="empty">
-                <span className="loop">↗</span>
+                <Search className="loop" size={44} strokeWidth={1.6} aria-hidden="true" />
                 <h3>部署を越えたヒントを見つける</h3>
                 <p>
                   「引き継ぎ」で、営業と製造の経験を

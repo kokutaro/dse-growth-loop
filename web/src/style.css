@@ -174,8 +174,8 @@ summary:focus-visible {
 }
 .loop {
   display: block;
-  font-size: 48px;
-  color: #8aab87;
+  margin: 0 auto 16px;
+  color: #4e7966;
 }
 .notice {
   border-left: 3px solid #b5a26b;
