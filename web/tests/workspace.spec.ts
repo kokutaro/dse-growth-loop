@@ -125,6 +125,24 @@ async function asGuest(page: Page) {
   await page.getByRole('link', { name: '内容を確認' }).click();
 }
 
+test('完了で絞り込んだ後も保存した下書きを一覧とホームから再開できる', async ({ page }) => {
+  await page.goto('/#tasks');
+  const composeLink = page.getByRole('link', { name: '課題・相談を投稿する', exact: true });
+  const resumeLink = page.getByRole('link', { name: '続きを書く', exact: true });
+  await expect(composeLink).toHaveCount(1);
+  await page.getByRole('button', { name: '完了', exact: true }).click();
+  await expect(page.getByText('完了した相談はありません。')).toBeVisible();
+  await composeLink.click();
+  await page.getByLabel('課題のタイトル').fill('引き継ぎの相談');
+  await page.getByRole('button', { name: '下書きにする' }).click();
+  await resumeLink.click();
+  await expect(page.getByRole('heading', { name: '下書きの編集', exact: true })).toBeVisible();
+  await expect(page.getByLabel('課題のタイトル')).toHaveValue('引き継ぎの相談');
+  await page.getByRole('link', { name: 'ホーム', exact: true }).click();
+  await page.getByRole('link', { name: /^下書き/ }).click();
+  await expect(resumeLink).toBeVisible();
+});
+
 test('下書きと未保存入力を履歴移動で保持し、投稿済みURLから二重投稿しない', async ({ page, request }) => {
   await compose(page);
   const freshUrl = page.url();
@@ -315,6 +333,10 @@ test('参加権限を失ったルームは本文を消して送信と公開操�
 test('双方同意と承認のない旧サンプル事例を社員画面へ公開しない', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('link', { name: '事例・ナレッジ', exact: true }).click();
+  await expect(page.getByText('公開済みの事例はまだありません。')).toBeVisible();
+  await expect(page.getByRole('link', { name: '事例を読む' })).toHaveCount(0);
+  await page.getByLabel('事例を検索').fill('引き継ぎ');
+  await page.getByRole('button', { name: '事例を探す' }).click();
   await expect(page.getByText('一致する事例はありません。別の言葉でお試しください。')).toBeVisible();
   await expect(page.getByRole('link', { name: '事例を読む' })).toHaveCount(0);
   await page.evaluate(() => { location.hash = 'case/knowledge-01'; });
@@ -327,8 +349,16 @@ for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 }); await page.goto('/');
     const menu = page.getByRole('navigation', { name: 'メインメニュー' });
     await expect(menu.getByRole('link')).toHaveCount(5);
-    for (const item of await menu.getByRole('link').all()) {
-      const bounds = await item.boundingBox(); expect(bounds!.height).toBeGreaterThanOrEqual(44);
+    let rowTop: number | undefined;
+    for (const name of ['ホーム', '自分の課題・相談', '参加依頼', '活動ルーム', '事例・ナレッジ']) {
+      const item = menu.getByRole('link', { name, exact: true });
+      await expect(item.locator('svg[aria-hidden="true"]')).toBeVisible();
+      const bounds = await item.boundingBox();
+      expect(bounds).not.toBeNull();
+      rowTop ??= bounds!.y;
+      expect(bounds!.y).toBe(rowTop);
+      expect(bounds!.width).toBeGreaterThanOrEqual(44);
+      expect(bounds!.height).toBeGreaterThanOrEqual(44);
       expect(bounds!.x).toBeGreaterThanOrEqual(0); expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(width);
     }
     await page.getByRole('link', { name: '課題・相談を投稿する', exact: true }).click();
@@ -437,4 +467,37 @@ test('新UIで双方の事例公開同意を必須にし、公開後の編集で
   await page.goto(caseUrl);
   await expect(page.getByRole('alert')).toContainText('公開が撤回されたか');
   await expect(page.getByRole('heading', { name: '相談からの知識', exact: true })).not.toBeVisible();
+});
+
+test('接続設定を取得できなかった場合は読み込みを終了して再試行できる', async ({ page }) => {
+  await page.route('**/api/config', route => route.fulfill({ status: 503 }), { times: 1 });
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toContainText('接続設定を読み込めませんでした');
+  await expect(page.getByText('接続設定を読み込み中…')).not.toBeVisible();
+  await page.getByRole('button', { name: 'ページを再読み込み' }).click();
+  await expect(page.getByRole('link', { name: '課題・相談を投稿する' })).toBeVisible();
+});
+
+test('投稿の応答待ちで画面を離れて戻っても、拒否された相談を修正できる', async ({ page }) => {
+  await compose(page);
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/v1/workspace/challenges', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    await delayed;
+    await route.fulfill({ status: 422, json: { code: 'IDENTIFYING_CONTENT' } });
+  });
+  try {
+    await page.getByRole('button', { name: '匿名名で投稿する（ローカル）' }).click();
+    await page.getByRole('link', { name: 'ホーム', exact: true }).click();
+    await page.goBack();
+    const title = page.getByLabel('課題のタイトル');
+    await expect(title).toBeDisabled();
+    release();
+    await expect(page.getByRole('alert')).toContainText('匿名の内容に修正してください');
+    await expect(title).toBeEditable();
+    await title.fill('引き継ぎ手順を整理したい');
+    await expect(page.getByRole('alert')).not.toBeVisible();
+    await expect(page.getByRole('button', { name: '匿名名で投稿する（ローカル）' })).toBeEnabled();
+  } finally { release(); }
 });
