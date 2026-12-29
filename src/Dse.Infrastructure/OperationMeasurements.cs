@@ -149,10 +149,15 @@ public sealed class OperationMeasuredRecordStore(IRecordStore inner) : IRecordSt
         try { var value = await inner.ReadAsync(partition, id, ct); if (value is not null) operation.Classify(OperationMeasurementKinds.Record(value.Value.Text("kind"))); return value; }
         catch (Exception ex) { operation.Fail(ex); throw; }
     }
-    public async Task CommitAsync(RecordPartition partition, IReadOnlyList<RecordWrite> writes, CancellationToken ct)
+    public Task CommitAsync(RecordPartition partition, IReadOnlyList<RecordWrite> writes, CancellationToken ct) =>
+        MeasureCommitAsync(partition, writes, inner.CommitAsync, ct);
+    public Task CommitProfileAsync(RecordPartition partition, IReadOnlyList<RecordWrite> writes, CancellationToken ct) =>
+        MeasureCommitAsync(partition, writes, inner.CommitProfileAsync, ct);
+    private static async Task MeasureCommitAsync(RecordPartition partition, IReadOnlyList<RecordWrite> writes,
+        Func<RecordPartition, IReadOnlyList<RecordWrite>, CancellationToken, Task> commit, CancellationToken ct)
     {
         using var operation = OperationMeasurements.Start(OperationMeasurementKinds.Write(writes));
-        try { await inner.CommitAsync(partition, writes, ct); }
+        try { await commit(partition, writes, ct); }
         catch (Exception ex) { operation.Fail(ex); throw; }
     }
     public async Task<RecordPage> QueryAsync(RecordPartition partition, string kind, string? field, string? parent, int size, string? token, CancellationToken ct)

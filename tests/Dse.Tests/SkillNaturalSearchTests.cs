@@ -12,9 +12,7 @@ public sealed class SkillNaturalSearchTests
     [Fact]
     public async Task Guarded_AiService_codec_budget_and_cache_are_used_without_any_external_transport()
     {
-        var config=SkillSemanticTestRuntime.Config();config["Data:LocalPath"]="/tmp/dse-workflow-wire-fixture";config["AiUsage:MaxOutputTokens"]="3000";config["Jev:OutputLimit"]="3000";
-        config["KeyVault:Uri"]="https://dummy.vault.azure.net/";config["Jev:SecretName"]="dummy-key";config["Jev:SecretVersion"]=new string('a',32);
-        foreach(var pair in new Dictionary<string,string>{{"Endpoint","https://dummy.openai.azure.com/"},{"Deployment","dummy"},{"ModelId","dummy-2026-09-28"},{"ModelVersion","2026-09-28"},{"Region","test"},{"Sku","GlobalStandard"},{"InputUsdPerMillion","1"},{"OutputUsdPerMillion","1"},{"OutputLimit","3000"}})config["Foundry:"+pair.Key]=pair.Value;
+        var config=SkillSemanticTestRuntime.Config();config["Data:LocalPath"]="/tmp/dse-workflow-wire-fixture";config["AiUsage:MaxOutputTokens"]="3000";config["OpenAI:OutputLimit"]="3000";
         var f=await SkillDictionaryFixture.Create();var wire=new Wire();using var root=DemoWorkflowTests.Root(f.Store,suppliedConfiguration:config,transport:wire);
         var context=await root.GetRequiredService<DemoWorkflows>().StartAsync(SkillDictionaryFixture.Curator,default);var dictionary=context.Services.GetRequiredService<SkillDictionaryService>();
         wire.Selected=await Approve(dictionary,context.Actor,"Git");await Approve(dictionary,context.Actor,"Git",wire.Selected);
@@ -30,11 +28,15 @@ public sealed class SkillNaturalSearchTests
         public async Task<AiWireResponse> SendAsync(AiModel model,JsonObject body,int maximum,CancellationToken ct)
         {
             Calls++;var result=await MockAiTransport.Instance.SendAsync(model,body,maximum,ct);
-            if(model.Provider=="Jev")foreach(var pair in body["questions"]!.AsObject().Where(p=>p.Value?["type"]?.GetValue<string>()=="choice"))
+            if (body["response_format"]!["json_schema"]!["name"]!.GetValue<string>() != "decide") return result;
+            var content = AiCodecs.OpenAiContent(result.Body, model);
+            var input = JsonNode.Parse(body["messages"]![1]!["content"]!.GetValue<string>())!;
+            foreach(var pair in input["questions"]!.AsObject().Where(p=>p.Value?["type"]?.GetValue<string>()=="choice"))
             {
                 var selected=pair.Key=="domain"?"software":Selected;var probabilities=new JsonObject();foreach(var option in pair.Value!["criteria"]!.AsObject())probabilities[option.Key]=option.Key==selected?1d:0d;
-                result.Body["answers"]![pair.Key]=new JsonObject{["type"]="choice",["choice"]=selected,["probabilities"]=probabilities,["confidence"]=1d};
+                content["answers"]![pair.Key]=new JsonObject{["type"]="choice",["choice"]=selected,["probabilities"]=probabilities,["confidence"]=1d};
             }
+            result.Body["choices"]![0]!["message"]!["content"] = content.ToJsonString();
             return result;
         }
     }

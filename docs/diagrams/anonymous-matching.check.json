@@ -1,0 +1,52 @@
+{
+  "templateSha256": "e186fbe7c104ef2cc061a0eb21e1d263e9498d8a2337ba37a1c3a73d3b890fb2",
+  "htmlSha256": "81a63a0b6b5923eac5e80aaf6176ca8c6c9d799c4a055f1dfd190e87901fe17f",
+  "engine": "Playwright Chromium 153.0.8010.12",
+  "widths": [
+    320,
+    360,
+    375,
+    390,
+    430,
+    580,
+    650,
+    780,
+    781,
+    960,
+    1024,
+    1280,
+    1440,
+    1920
+  ],
+  "modes": [
+    "light",
+    "dark"
+  ],
+  "samples": [
+    "ラダー",
+    "Blazor"
+  ],
+  "checks": [
+    "viewport",
+    "touch target height",
+    "scenario changes",
+    "embedded UI captures",
+    "8 comparisons",
+    "verified two-person ranking",
+    "corroboration and score bands",
+    "excluded case",
+    "navigation",
+    "local resources only",
+    "4 PDF pages"
+  ],
+  "files": {
+    "anonymous-matching.html": "81a63a0b6b5923eac5e80aaf6176ca8c6c9d799c4a055f1dfd190e87901fe17f",
+    "anonymous-matching.ladder.390.light.png": "4c66addffe3557638f85b4e3756f046db22426f6879bfa9e3f86169a94de559c",
+    "anonymous-matching.ladder.1440.light.png": "8bd09f46224053598c673b08aa14be812141c40ccadf16f73eadf10328d05026",
+    "anonymous-matching.ranking.390.light.png": "d6ffd1d9d0bfe4cd117324622e57f5369f3d0c68057981fa3b4e748e964b2d9d",
+    "anonymous-matching.pdf": "d9a4c798fa531b49475ef360c68bcd7d040623ceddf3fa2ded76cc5ecaa34a63",
+    "anonymous-matching.blazor.390.dark.png": "0e788962b519daa1275244154e1d70f8154d6850c79c2df9a4ae1c905c04aeb4",
+    "anonymous-matching.blazor.1440.dark.png": "c78b3722973c49030797075be8c875a37abf51cbcf2eebd0b6f17f72eec6fa3a",
+    "anonymous-matching.ranking.390.dark.png": "a1f2146b066983ca7ba5e8bdcf1aade088bee41658e6af6c1e5e13980d44289c"
+  }
+}

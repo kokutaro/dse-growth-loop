@@ -35,10 +35,8 @@ class InfrastructureTests(unittest.TestCase):
             self.assertEqual(module['properties']['mode'], 'Incremental')
         self.assertEqual(self.template['parameters']['allowedObjectIds']['maxLength'], 1)
         self.assertEqual(self.modules['dse-apps']['properties']['template']['parameters']['allowedObjectIds']['maxLength'], 1)
-        model = next(r for r in self.modules['dse-foundation']['properties']['template']['resources']
-                     if r['type'] == 'Microsoft.CognitiveServices/accounts/deployments')
-        self.assertIn('condition', model)
-        self.assertEqual(model['properties']['versionUpgradeOption'], 'NoAutoUpgrade')
+        self.assertNotIn('Microsoft.CognitiveServices', json.dumps(self.template))
+        self.assertNotIn('api.typesafe.ai', json.dumps(self.template))
 
     def test_worker_opt_in_has_queue_identity_trigger(self):
         self.assertFalse(self.template['parameters']['deployIngestionWorker']['defaultValue'])
@@ -50,10 +48,29 @@ class InfrastructureTests(unittest.TestCase):
         self.assertEqual(trigger['identity'], "[parameters('workerIdentityId')]")
         self.assertEqual(trigger['metadata']['queueName'], 'ingestion')
 
-    def test_foundry_child_writes_are_serialized_to_avoid_request_conflict(self):
-        foundation = self.modules['dse-foundation']['properties']['template']['resources']
-        model = next(r for r in foundation if r['type'] == 'Microsoft.CognitiveServices/accounts/deployments')
-        self.assertTrue(any('Microsoft.CognitiveServices/accounts/projects' in dep for dep in model['dependsOn']))
+    def test_openai_key_uses_pinned_vault_reference_only_on_inference_containers(self):
+        self.assertEqual(self.template['parameters']['openAiSecretVersion']['defaultValue'], '')
+        module = self.modules['dse-apps']['properties']
+        self.assertEqual(module['parameters']['openAiSecretVersion']['value'], "[parameters('openAiSecretVersion')]")
+        variables = module['template']['variables']
+        self.assertEqual(variables['useOpenAi'], "[not(empty(parameters('openAiSecretVersion')))]")
+        reference = variables['openAiSecret']
+        self.assertNotIn('value', reference)
+        self.assertIn('secrets/openai-api-key/', reference['keyVaultUrl'])
+        self.assertIn("parameters('openAiSecretVersion')", reference['keyVaultUrl'])
+        self.assertIn("'OPENAI_API_KEY', 'secretRef', variables('openAiSecret').name", variables['openAiEnv'])
+        self.assertIn("if(variables('useOpenAi')", variables['openAiEnv'])
+        api = self.apps['dse-api']['properties']
+        self.assertIn("parameters('apiIdentityId')", api['configuration']['secrets'])
+        self.assertIn("variables('openAiEnv')", api['template']['containers'][0]['env'])
+        self.assertIn("parameters('workerIdentityId')", variables['workerSecrets'])
+        for name in ('dse-worker', 'dse-business-analysis'):
+            worker = self.apps[name]['properties']
+            self.assertEqual(worker['configuration']['secrets'], "[variables('workerSecrets')]")
+            self.assertEqual(worker['template']['containers'][0]['env'], "[variables('workerEnv')]")
+        seed = self.apps['dse-seed-demo']['properties']
+        self.assertNotIn('secrets', seed['configuration'])
+        self.assertEqual(seed['template']['containers'][0]['env'], "[variables('seedEnv')]")
 
     def test_only_manual_jobs_and_no_cleanup_resources(self):
         jobs = [r for r in self.apps.values() if r['type'] == 'Microsoft.App/jobs']
@@ -89,8 +106,9 @@ class InfrastructureTests(unittest.TestCase):
         self.assertEqual(module['parameters']['runtimeSettings']['value'], "[parameters('runtimeSettings')]")
         template = module['template']
         self.assertEqual(template['variables']['appEnv'], "[concat(variables('commonEnv'), parameters('runtimeSettings'))]")
-        self.assertEqual(template['variables']['workerEnv'],
+        self.assertEqual(template['variables']['seedEnv'],
                          "[concat(variables('appEnv'), createArray(createObject('name', 'AZURE_CLIENT_ID', 'value', parameters('workerClientId'))))]")
+        self.assertEqual(template['variables']['workerEnv'], "[concat(variables('seedEnv'), variables('openAiEnv'))]")
         analysis = self.apps['dse-business-analysis']['properties']['template']['containers'][0]
         self.assertEqual(analysis['env'], "[variables('workerEnv')]")
         self.assertEqual(analysis['args'], ['--analyze-business'])

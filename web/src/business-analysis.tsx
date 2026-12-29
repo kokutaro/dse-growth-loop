@@ -4,7 +4,19 @@ import { friendlyError, WorkspaceError, type Api } from './workspace-api';
 type Group = { id: string; decision?: string; metrics: { independentChallenges: number; distinctDepartments: number; recurringChallenges: number | null; unresolvedRatio: number | null; reportedHours: number | null; missingMetadata: string[] }; hypothesis?: Record<string, unknown>; evidenceIds: string[] };
 type Run = { runId: string; status: string; etag: string; processingMode: string; sourceCount: number; groups: Group[]; limits?: { maxInputs: number; timeoutSeconds: number; maxConcurrencyPerTenant: number }; recoveryRequired?: boolean; decision?: string; exclusions?: { reason: string }[] };
 const labels: Record<string, string> = { candidate: '候補', investigating: '調査中', on_hold: '保留', rejected: '却下' };
-const failures: Record<string, string> = { DEPARTMENT_METADATA_MISSING: '公開要約の部署情報が不足しています。', DEMO_THRESHOLD_NOT_MET: '独立した課題数・部署数の条件を満たしていません。', Budget: '予算の設定により処理を止めました。', Stopped: 'AI停止の設定により処理を止めました。', Configuration: '分析の接続設定が未完成です。', UNGROUNDED_HYPOTHESIS: '根拠を確認できない仮説を採用しませんでした。', TIMEOUT_OR_CANCELLED: '制限時間または中断により処理を止めました。' };
+const failures: Record<string, string> = {
+  DEPARTMENT_METADATA_MISSING: '公開要約の部署情報が不足しています。',
+  DEMO_THRESHOLD_NOT_MET: '独立した課題数・部署数の条件を満たしていません。',
+  NO_COMMON_PROBLEM: 'これらの要約に共通する課題を確認できませんでした。',
+  Budget: '予算の設定により処理を止めました。',
+  Stopped: 'AI停止の設定により処理を止めました。',
+  Configuration: '分析の接続設定が未完成です。',
+  Unauthorized: 'OpenAI API の認証に失敗しました。サーバー側の API キーと権限を確認してください。',
+  RateLimited: 'OpenAI API の利用制限に達しました。利用枠を確認してください。',
+  InputLimit: '公開要約の量が1回の分析で送信できる上限を超えています。',
+  UNGROUNDED_HYPOTHESIS: '根拠を確認できない仮説を採用しませんでした。',
+  TIMEOUT_OR_CANCELLED: '制限時間または中断により処理を止めました。',
+};
 type Source = { title: string; version: number; sections: { field: string; text: string; basis: string }[] };
 const sectionNames: Record<string, string> = { challenge: '課題', assumptions: '前提', attempts: '試したこと', result: '結果', reuseConditions: '再利用条件', unresolvedPoints: '未解決点' };
 function AnalysisEvidence({ api, runId, knowledgeId, label }: { api: Api; runId: string; knowledgeId: string; label: string }) {
@@ -130,6 +142,7 @@ function BusinessAnalysis({ api, capabilities, updateCapabilities }: { api: Api;
   return <section aria-label="事業仮説の手動分析">
     <h2>共通する課題から、次に調べる仮説へ</h2>
     <p>双方が事業分析を許可した公開要約だけを使います。個別の会話は入力に含めません。候補は人が調査して判断し、市場規模・売上・ROIを確定しません。</p>
+    {capabilities.mode === 'live' && capabilities.enabled && <p>分析を開始すると、対象の要約を OpenAI API に送信し、利用料が発生します。架空のデータでお試しください。</p>}
     <button className="primary" disabled={busy || (!capabilities.enabled && !hasPending) || resumeBlocked || !storageKey || run?.status === 'processing' || run?.recoveryRequired} onClick={() => void start()}>{busy ? '分析を確認中…' : hasPending ? '同じ分析の結果を確認する' : capabilities.mode === 'fixture' ? '今すぐ分析（ローカル）' : '今すぐ分析'}</button>
     {!storageKey && <p role="status">本人の分析保存先を確認できないため、新しい分析は開始していません。</p>}
     {!capabilities.enabled && <p role="status">現在、分析の実行は有効になっていません。管理者による接続・停止状態の確認が必要です。</p>}

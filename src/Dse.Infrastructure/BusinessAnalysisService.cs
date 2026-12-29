@@ -185,7 +185,7 @@ public sealed class BusinessAnalysisService(IPrimaryRepository repository, IReco
         Analyst(actor);
         BusinessAnalysisLiveRuntime.ValidateForStart(config);
         actor = await authorityProvider.RequireAsync(actor, ct);
-        if (!BusinessAnalysisLiveRuntime.IsFixture(config) && actor.TenantId != config["Auth:TenantId"]) throw new DomainException(403, "FORBIDDEN");
+        if (!BusinessAnalysisLiveRuntime.IsFixture(config) && actor.TenantId != BusinessAnalysisLiveRuntime.Tenant(config)) throw new DomainException(403, "FORBIDDEN");
         IdempotencyExecutor.ValidateHeaders(key, null, false);
         if (!RecordJson.IsId(request.RunId) || key != request.RunId || request.ConfigVersion != BusinessAnalysisLiveRuntime.ConfigVersion(config) || request.Cutoff == default || request.Cutoff > clock.GetUtcNow().AddSeconds(5))
             throw new ArgumentException("Invalid analysis request");

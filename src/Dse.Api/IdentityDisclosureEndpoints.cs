@@ -17,15 +17,18 @@ public static class IdentityDisclosureEndpoints
 public sealed class IdentityDisclosureResult(IdentityDisclosureService service, ActorAccess actor, string roomId,
     IdentityDisclosureConsent? input = null, string key = "", string etag = "") : IResult
 {
-    public Task ExecuteAsync(HttpContext context)
+    public async Task ExecuteAsync(HttpContext context)
     {
-        async Task<bool> Serialize(IdentityDisclosureView body, CancellationToken _)
+        var client = context.RequestAborted;
+        client.ThrowIfCancellationRequested();
+        using var completion = input is null ? new CancellationTokenSource(TimeSpan.FromMinutes(1)) : null;
+        Task<bool> Serialize(IdentityDisclosureView body, CancellationToken work)
         {
             context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers.ETag = body.Etag;
-            await Results.Ok(body).ExecuteAsync(context); return true;
+            return WorkspaceResponse.WriteAsync(context, Results.Ok(body), work, completion is not null);
         }
-        return input is null ? service.ConsumeAsync(actor, roomId, Serialize, context.RequestAborted)
-            : service.ChangeConsumeAsync(actor, roomId, key, etag, input, Serialize, context.RequestAborted);
+        if (input is null) await service.ConsumeAsync(actor, roomId, Serialize, completion!.Token);
+        else await service.ChangeConsumeAsync(actor, roomId, key, etag, input, Serialize, client);
     }
 }

@@ -105,12 +105,122 @@ class ContractsTests(unittest.TestCase):
                 self.validator(row['schema']).validate(row['value'])
                 validate_invariants(row['schema'], row['value'], self.taxonomy)
 
+    def test_workbook_auxiliary_text_and_replayed_run(self):
+        examples = {row['name']: row['value'] for row in self.examples}
+        span = examples['EvidenceSpan']
+        self.validator('EvidenceSpan').validate(dict(span, location=dict(span['location'], type='sheetText')))
+        run = examples['AiRun']
+        trace = dict(run['trace'], cachedFromRunId='prior', cacheKind='durable',
+                     durableResultVersion='pipeline-result-v1', attemptCount=0)
+        self.validator('AiRun').validate(dict(run, operation='structureWorkbook', trace=trace))
+
+    def test_workbook_batches_keep_individual_sections_and_synthetic_imports_bounded(self):
+        examples = {row['name']: row['value'] for row in self.examples}
+        refs = [dict(examples['Experience']['evidenceRefs'][0], id=f'cell-{i}') for i in range(353)]
+        # A sheet boundary may end a batch well before the per-call evidence limit.
+        batches = [refs[i:i + 16] for i in range(0, len(refs), 16)]
+        sections = [
+            dict(kind='project', evidenceIds=[r['id'] for r in batch],
+                 startEvidenceId=None, endEvidenceId=None, precision='unknown', endState='unknown')
+            for batch in batches
+        ]
+        self.assertGreater(len(sections), 20)
+        version = 'workbook-batch-v3'
+        doc = dict(examples['Document'], workbookStructureVersion=version,
+                   workbookStructureRunIds=[f'run-{i}' for i in range(len(sections))],
+                   workbookStructure={'sections': sections})
+        validator = self.validator('Document')
+        for saved_version in ('workbook-batch-v2', 'workbook-batch-v3'):
+            with self.subTest(version=saved_version):
+                value = dict(doc, workbookStructureVersion=saved_version)
+                validator.validate(value)
+                self.assertFalse(validator.is_valid(dict(value, workbookStructureRunId='old')))
+                self.assertFalse(validator.is_valid(dict(value, syntheticTest=True)))
+                del value['workbookStructureRunIds']
+                self.assertFalse(validator.is_valid(value))
+        for change in ({'workbookStructureRunIds': []}, {'workbookStructureRunIds': ['run-1', 'run-1']},
+                       {'workbookStructure': {'sections': []}},
+                       {'workbookStructure': {'sections': [dict(sections[0], evidenceIds=['a'] * 2)]}},
+                       {'workbookStructure': {'sections': [dict(sections[0], evidenceIds=[r['id'] for r in refs[:101]])]}}):
+            with self.subTest(fields=list(change)):
+                self.assertFalse(validator.is_valid({**doc, **change}))
+        single = dict(examples['Document'], syntheticTest=True, workbookStructureVersion='workbook-context-v3',
+                      workbookStructureRunId='fixture', workbookStructure={'sections': [sections[0]]})
+        validator.validate(single)
+        self.assertFalse(validator.is_valid(dict(single, workbookStructure={'sections': sections[:3]})))
+        experience = dict(examples['Experience'], workbookSectionKind='project',
+                          workbookStructureVersion=version, evidenceRefs=refs[:100])
+        self.validator('Experience').validate(experience)
+        fragment = dict(experience, kind='departmentActivityFragment', skillQuotePolicy='specific-skills-cell-v1',
+                        periodState='source_precision_resolved', workbookPeriodVersion='workbook-period-v2')
+        del fragment['personId'], fragment['etag']
+        fragments = [dict(fragment, id=f'fragment-{i}', evidenceRefs=batch) for i, batch in enumerate(batches)]
+        department = dict(examples['DepartmentActivity'], evidenceRefs=refs, fragments=fragments)
+        self.validator('DepartmentActivity').validate(department)
+        del department['etag']
+        self.assertFalse(self.validator('DepartmentActivity').is_valid(department))
+        for name, row in [('Experience', experience), ('DepartmentActivityFragment', fragment)]:
+            self.validator(name).validate(dict(row, workbookStructureVersion='workbook-batch-v2'))
+            self.assertFalse(self.validator(name).is_valid(dict(row, evidenceRefs=refs[:101])))
+
+    def test_workbook_aggregate_counts_and_profile_edits_are_independent_of_batch_size(self):
+        defs = self.schema['$defs']
+        for name, fields in [('Person', ('experienceIds', 'evidenceRefs', 'projectionIds')),
+                             ('DepartmentActivity', ('fragments', 'evidenceRefs', 'projectionIds')),
+                             ('Document', ('workbookStructureRunIds',)),
+                             ('ProfileUpdate', ('experienceEdits',))]:
+            for field in fields:
+                self.assertNotIn('maxItems', defs[name]['properties'][field])
+        sections = defs['Document']['properties']['workbookStructure']['properties']['sections']
+        self.assertNotIn('maxItems', sections)
+        self.assertEqual(100, sections['items']['properties']['evidenceIds']['maxItems'])
+        examples = {row['name']: row['value'] for row in self.examples}
+        person = dict(examples['Person'], experienceIds=[f'exp-{i}' for i in range(101)],
+                      projectionIds=[f'unit-{i}' for i in range(101)])
+        self.validator('Person').validate(person)
+        edits = [dict(experienceId=key, description='架空案件の試験', period=examples['Experience']['period'])
+                 for key in person['experienceIds']]
+        update = dict(displayName='架空の担当者', available=True, action='confirm', experienceEdits=edits)
+        self.validator('ProfileUpdate').validate(update)
+        self.assertFalse(self.validator('ProfileUpdate').is_valid(dict(update, experienceEdits=edits + edits[:1])))
+
+    def test_pipeline_workbook_progress_exposes_saved_counts_without_blob_keys(self):
+        api = read('openapi.json')
+        response = api['paths']['/api/v1/documents/{documentId}/pipeline']['get']['responses']['200']
+        validator = Draft202012Validator({**response['content']['application/json']['schema'],
+                                          'components': api['components']})
+        capture = dict(version='workbook-cells-v1', sheets=['架空業務'], cellCount=2200, spanCount=2101,
+                       maxEvidence=100, structuredEvidenceCount=2101, processedEvidenceCount=2101,
+                       batchCount=22, warnings=[])
+        result = dict(runs=[], moreRuns=False, extractionState='complete', aiState='complete',
+                      workbookCapture=capture, processingMode='fixture', sourceVersion=1,
+                      generation=None, resultId='person-01', job=None)
+        validator.validate(result)
+        pending = dict(result, aiState='queued', processingMode='', resultId='')
+        self.assertFalse(validator.is_valid(pending))
+        progress = dict(capture, structuredEvidenceCount=1750, processedEvidenceCount=0, batchCount=0)
+        validator.validate(dict(pending, workbookCapture=progress))
+        validator.validate(dict(pending, workbookCapture=None, runs=None))
+        for changes in ({'maxEvidence': 353}, {'cellCount': 50001}, {'structuredEvidenceCount': -1},
+                        {'processedEvidenceCount': -1}, {'batchCount': -1},
+                        {'manifestBlobKey': 'private-path'}):
+            self.assertFalse(validator.is_valid(dict(result, workbookCapture={**capture, **changes})))
+
     def test_reextraction_generation_contracts(self):
         path = ROOT / 'tests/Dse.Tests/TestResults/reextraction-contract.json'
         self.assertTrue(path.exists(), 'Run ReextractionGenerationTests first')
-        for row in json.loads(path.read_text()):
+        rows = json.loads(path.read_text())
+        for row in rows:
             with self.subTest(schema=row['schema'], id=row['value']['id']):
                 self.validator(row['schema']).validate(row['value'])
+        quote = next(row['value']['generationEstimate'] for row in rows if 'generationEstimate' in row['value'])
+        self.assertEqual((7, 1, 3, 3), tuple(quote[field] for field in
+                         ('maxCalls', 'structureMax', 'skillExtractionMax', 'classificationMax')))
+        estimate = self.validator('ReextractionEstimate')
+        estimate.validate({**quote, 'availability': 'new'})
+        self.assertFalse(estimate.is_valid({**quote, 'structureMax': 4}))
+        self.assertFalse(estimate.is_valid({**quote, 'classificationMax': 4}))
+        self.assertFalse(estimate.is_valid({**quote, 'skillExtractionMax': 4}))
         api = read('openapi-synthetic-tests-v1.json')
         validate(api)
         start = api['paths']['/api/v1/admin/test-people/{id}/documents/{documentId}/reextractions']['post']
@@ -211,6 +321,68 @@ class ContractsTests(unittest.TestCase):
         metadata = {"departmentId": "awd-" + "4" * 32, "resolution": None, "reportedHours": None, "recurrences": None, "feedback": None}
         self.assertTrue(check("AnalysisMetadata", metadata))
         self.assertFalse(check("AnalysisMetadata", {**metadata, "departmentId": "internal-department"}))
+
+    def test_workspace_candidate_search_is_explicit_and_only_returns_anonymous_evidence(self):
+        document = read("openapi-workspace-v1.json")
+        resource = document["paths"]["/api/v1/workspace/challenges/{id}/candidate-search"]
+        self.assertEqual({"post"}, set(resource))
+        operation = resource["post"]
+        self.assertEqual(["member"], operation["x-required-roles"])
+        self.assertTrue(operation["x-current-source-authorization"])
+
+        def validator(body):
+            schema = body["content"]["application/json"]["schema"]
+            return Draft202012Validator({**schema, "components": document["components"]})
+
+        request = validator(operation["requestBody"])
+        request.validate({"useOpenAi": True})
+        for invalid in ({}, {"useOpenAi": False}, {"useOpenAi": True, "personId": "internal"}):
+            self.assertFalse(request.is_valid(invalid))
+
+        response = validator(operation["responses"]["200"])
+        match = {"relevance": "direct", "role": "contributor", "periodBand": "sixToTwelveMonths",
+                 "topic": "ラダー", "activity": "design"}
+        first = {"token": "awt-" + "1" * 32, "aliasLabel": "協力候補1",
+                 "matchingRoutes": ["semanticPractice"], "match": match}
+        listed = {"relevance": "listed", "role": "unknown", "periodBand": "oneToTwoYears", "topic": "Blazor"}
+        second = {"token": "awt-" + "2" * 32, "aliasLabel": "協力候補2",
+                  "matchingRoutes": ["technologyList"], "match": listed}
+        inferred = dict(listed, relevance="inferred", role="contributor", activity="implementation",
+                        confidence="high", support=["projectWork", "acquiredSkill", "multipleProjects"])
+        third = dict(first, token="awt-" + "3" * 32, aliasLabel="協力候補3",
+                     matchingRoutes=["inferredPractice"], match=inferred)
+        for mode in ("openai", "mixed", "cached"):
+            response.validate({"mode": mode, "items": [first, second, third]})
+        response.validate({"mode": "openai", "items": [
+            dict(third, match=dict(inferred, confidence="moderate", support=["projectWork"]))]})
+        for extra in (dict(confidence="certain"), dict(confidence="moderate"), dict(role="unknown"),
+                      dict(support=["projectWork"]), dict(support=["acquiredSkill", "multipleProjects"]),
+                      dict(support=["projectWork", "projectWork"]), dict(support=["projectWork", "raw"])):
+            bad = dict(third, match=dict(inferred, **extra))
+            self.assertFalse(response.is_valid({"mode": "openai", "items": [bad]}))
+        response.validate({"mode": "noSources", "items": []})
+        self.assertFalse(response.is_valid({"mode": "noSources", "items": [first]}))
+        self.assertFalse(response.is_valid({"mode": "openai", "items": [first] * 11}))
+        for invalid in (dict(first, personId="internal"), dict(first, score=86), dict(first, token="internal"),
+                        dict(first, match=dict(match, quote="source text")), dict(first, match=listed),
+                        dict(first, match=inferred), dict(third, match=match), dict(third, match=listed),
+                        dict(second, match=dict(listed, confidence="high")),
+                        dict(second, match=dict(listed, role="lead")), dict(second, match=dict(listed, activity="design"))):
+            self.assertFalse(response.is_valid({"mode": "openai", "items": [invalid]}))
+
+    def test_anonymous_matching_run_records_model_and_ranking_without_a_person_score(self):
+        run = next(row["value"] for row in self.examples if row["name"] == "AiRun")
+        trace = dict(run["trace"], promptVersion="invitation-match-v1", projectCount=7,
+                     rankingVersion="invitation-ranking-v1", responseModel="gpt-6-luna")
+        validator = self.validator("AiRun")
+        record = dict(run, operation="matchInvitation", trace=trace)
+        validator.validate(record)
+        validator.validate(dict(record, trace=dict(trace, promptVersion="invitation-match-v2",
+                                                  rankingVersion="invitation-ranking-v2")))
+        cached = {key: value for key, value in trace.items() if key != "responseModel"}
+        validator.validate(dict(record, trace=dict(cached, attemptCount=0, cachedFromRunId="prior")))
+        for invalid in (dict(trace, projectCount=0), dict(trace, score=86), run["trace"]):
+            self.assertFalse(validator.is_valid(dict(record, trace=invalid)))
 
     def test_operation_export_contract_keeps_partial_unknown_and_private_fields_out(self):
         api = read("openapi-workspace-v1.json")

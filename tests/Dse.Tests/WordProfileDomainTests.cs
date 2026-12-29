@@ -16,7 +16,8 @@ public partial class AiTests
         public async Task<AiWireResponse> SendAsync(AiModel model, JsonObject body, int max, CancellationToken ct)
         {
             var response = await MockAiTransport.Instance.SendAsync(model, body, max, ct);
-            if (model.Provider != "Jev") return response;
+            if (body["response_format"]!["json_schema"]!["name"]!.GetValue<string>() != "decide") return response;
+            body = JsonNode.Parse(body["messages"]![1]!["content"]!.GetValue<string>())!.AsObject();
             Assert.Equal(source, body["state"]!.AsObject().Text("text"));
             var domain = body["questions"]!["domain"]!.AsObject();
             var instructions = domain.Text("instructions");
@@ -28,11 +29,13 @@ public partial class AiTests
                 criteria.Text("unknown").Contains("設備名だけ", StringComparison.Ordinal);
             var selected = groundedPolicy ? label : "operations";
             Decisions.Add(selected);
-            var answer = response.Body["answers"]!["domain"]!.AsObject();
+            var content = AiCodecs.OpenAiContent(response.Body, model);
+            var answer = content["answers"]!["domain"]!.AsObject();
             answer["choice"] = selected;
             answer["confidence"] = 0.8;
             answer["probabilities"] = new JsonObject(criteria.Select(p =>
                 KeyValuePair.Create<string, JsonNode?>(p.Key, JsonValue.Create(p.Key == selected ? 0.85 : 0.03))));
+            response.Body["choices"]![0]!["message"]!["content"] = content.ToJsonString();
             return response with { Usage = new(100, 20, false) };
         }
     }
@@ -48,8 +51,7 @@ public partial class AiTests
         config["AiUsage:AccountingMode"] = "Disabled";
         config["AiUsage:MaxInputTokens"] = "10240";
         config["AiUsage:MaxOutputTokens"] = "4096";
-        config["Foundry:OutputLimit"] = "4096";
-        config["Jev:OutputLimit"] = "4096";
+        config["OpenAI:OutputLimit"] = "4096";
         var transport = new ProfileDomainTransport(source, label);
         var fence = new AccessFence(h.Repo);
         using var ai = new AiService(config, h.Repo, new(h.Repo), fence, new(h.Store, h.Clock), transport, h.Clock);

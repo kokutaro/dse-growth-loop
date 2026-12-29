@@ -55,7 +55,7 @@ public sealed class ChoiceProbabilityTests
  {
   foreach(var row in RoundedExamples())
   {
-   var f=await SkillDictionaryFixture.Create();var config=SkillSemanticTestRuntime.Config();config["AiUsage:MaxOutputTokens"]="8000";config["Jev:OutputLimit"]="8000";
+   var f=await SkillDictionaryFixture.Create();var config=SkillSemanticTestRuntime.Config();config["AiUsage:MaxOutputTokens"]="8000";config["OpenAI:OutputLimit"]="8000";
    var raw=row!["response"]!.AsObject();var before=raw.ToJsonString();var wire=new SkillSemanticTestRuntime.Wire{SavedResponse=raw};using var ai=SkillSemanticTestRuntime.Ai(f,config,wire);
    var answer=raw["answers"]!["catalogue"]!;var probabilities=answer["probabilities"]!.AsObject();Assert.Equal(52,probabilities.Count);
    var q=new ChoiceQuestion("catalogue","一般化した応答形式の契約回帰",probabilities.ToDictionary(k=>k.Key,k=>"合成の固定選択肢"));
@@ -73,7 +73,7 @@ public sealed class ChoiceProbabilityTests
  {
   var f=await SkillDictionaryFixture.Create();var raw=RoundedExamples()[0]!["response"]!.DeepClone().AsObject();var answer=raw["answers"]!["catalogue"]!;var original=answer["probabilities"]!.AsObject();var keys=original.Select(p=>p.Key).ToArray();
   switch(change){case "missing":original.Remove(keys[0]);break;case "foreign":original["foreign-id"]=0;break;case "nonmax":answer["choice"]=keys[0];break;case "confidence":answer["confidence"]=1.1;break;case "sum":original["none_of_the_above"]=.5;break;}
-  var config=SkillSemanticTestRuntime.Config();config["AiUsage:MaxOutputTokens"]="8000";config["Jev:OutputLimit"]="8000";var wire=new SkillSemanticTestRuntime.Wire{SavedResponse=raw};using var ai=SkillSemanticTestRuntime.Ai(f,config,wire);
+  var config=SkillSemanticTestRuntime.Config();config["AiUsage:MaxOutputTokens"]="8000";config["OpenAI:OutputLimit"]="8000";var wire=new SkillSemanticTestRuntime.Wire{SavedResponse=raw};using var ai=SkillSemanticTestRuntime.Ai(f,config,wire);
   var result=await ai.DecideAsync(new(SkillDictionaryFixture.Curator,"saved-bad-"+change,"choice-rounding-regression-v1","taxonomy-v1",1,[new("ev-alias","ver-alias",1)],[]),"{\"candidate\":{\"raw\":\"回帰試験\"}}",[new("catalogue","固定した選択肢",keys.ToDictionary(k=>k,k=>"固定技能"))],[],default);
   Assert.Equal(AiStatus.Failed,result.Status);Assert.Equal(AiFailure.SchemaMismatch,result.Failure);Assert.Null(result.Value);Assert.Equal(1,wire.Calls);
  }

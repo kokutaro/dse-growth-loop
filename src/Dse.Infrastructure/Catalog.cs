@@ -60,6 +60,12 @@ public sealed class ValidatedCatalog(IProjectionRepository projections, SourceGu
 
 public static class CosmosCatalog
 {
+    public static QueryDefinition BuildInvitationBrowseQuery(SearchAccess access) => new QueryDefinition(
+        "SELECT * FROM u WHERE u.kind = 'searchUnit' AND u.entityType = 'person' AND u.tenantId = @tenant " +
+        "AND u.status = 'active' AND u.available = true AND u.projectionState = 'ready' AND u.taxonomyVersion = @taxonomy " +
+        "AND EXISTS(SELECT VALUE s FROM s IN u.scopeIds WHERE ARRAY_CONTAINS(@scopes, s))")
+        .WithParameter("@tenant", access.TenantId).WithParameter("@taxonomy", Retriever.TaxonomyVersion).WithParameter("@scopes", access.ScopeIds);
+
     public static QueryDefinition BuildKnowledgeBrowseQuery(SearchAccess access, string[]? terms = null) => new QueryDefinition(
         "SELECT * FROM u WHERE u.kind = 'searchUnit' AND u.entityType = 'knowledge' AND u.tenantId = @tenant AND u.status = 'active' AND u.available = true AND u.taxonomyVersion = @taxonomy AND EXISTS(SELECT VALUE s FROM s IN u.scopeIds WHERE ARRAY_CONTAINS(@scopes, s))" +
         (terms is { Length: > 0 } ? " AND EXISTS(SELECT VALUE t FROM t IN u.normalizedTerms WHERE ARRAY_CONTAINS(@terms, t))" : ""))
@@ -91,7 +97,8 @@ public static class CosmosCatalog
         {
             var clauses = skillQueries.Select((q,i) => SkillTextMatch.AllowsPartial(q) ? $"CONTAINS(t, @skillQuery{i})" : $"t = @skillQuery{i}").ToArray();
             var predicate = string.Join(" OR ", clauses);
-            routes.Add("(u.specificSkills.version = @specificSkillVersion AND u.specificSkills.state = 'extracted' AND (EXISTS(SELECT VALUE t FROM t IN u.specificSkills.searchTerms WHERE " + predicate + ") OR (u.entityType IN ('knowledge', 'document') AND EXISTS(SELECT VALUE t FROM t IN u.specificSkills.contentTerms WHERE " + predicate + "))))");
+            var contentTypes = request.MatchInvitationTechnologies ? "u.entityType = 'person'" : "u.entityType IN ('knowledge', 'document')";
+            routes.Add($"(u.specificSkills.version = @specificSkillVersion AND u.specificSkills.state = 'extracted' AND (EXISTS(SELECT VALUE t FROM t IN u.specificSkills.searchTerms WHERE {predicate}) OR ({contentTypes} AND EXISTS(SELECT VALUE t FROM t IN u.specificSkills.contentTerms WHERE {predicate}))))");
             for(var i=0;i<skillQueries.Length;i++) parameters.Add(($"@skillQuery{i}",skillQueries[i]));
         }
         var query = new QueryDefinition("SELECT * FROM u WHERE u.kind = 'searchUnit' AND u.tenantId = @tenant AND u.status = 'active' AND u.available = true AND u.taxonomyVersion = @taxonomy AND EXISTS(SELECT VALUE s FROM s IN u.scopeIds WHERE ARRAY_CONTAINS(@scopes, s)) AND " + (request.SyntheticOnly ? "u.syntheticTest = true" : "(NOT IS_DEFINED(u.syntheticTest) OR u.syntheticTest = false)") + " AND (" + string.Join(" OR ", routes) + ")")
@@ -118,10 +125,19 @@ public static class InfrastructureRegistration
             services.AddSingleton<IRecordStore>(_ =>
             {
                 IRecordStore store = string.IsNullOrWhiteSpace(configuration["Data:LocalPath"]) ? new MemoryRecordStore() : new LocalRecordStore(new LocalIngestionFiles(configuration["Data:LocalPath"]!));
-                DemoRecords.SeedAsync(store, "demo", default).GetAwaiter().GetResult();
-                if (configuration["BusinessAnalysis:DemoFixtures"] == "true")
+                var engineers = configuration["Data:EngineeringDemo"] == "true";
+                var engineersOnly = configuration["Data:EngineeringOnly"] == "true";
+                if (engineersOnly && !engineers) throw new InvalidOperationException("協力者4人のデモが無効です。");
+                if (engineersOnly)
+                    EngineeringDemo.SeedOwnerAsync(store, default).GetAwaiter().GetResult();
+                else
+                    DemoRecords.SeedAsync(store, "demo", default).GetAwaiter().GetResult();
+                if (engineers)
+                    EngineeringDemo.SeedAsync(store, default).GetAwaiter().GetResult();
+                if (!engineersOnly && configuration["BusinessAnalysis:DemoFixtures"] == "true")
                 {
-                    if (configuration["Ai:Mode"] != "Mock") throw new InvalidOperationException("Analysis fixtures require Mock AI");
+                    // Seeding is local-only. Stopped Live instances must still be able to read and recover runs.
+                    if (configuration["Ai:Mode"] is not ("Mock" or "Live")) throw new InvalidOperationException("Unknown analysis AI mode");
                     BusinessAnalysisDemoFixtures.SeedAsync(store, default).GetAwaiter().GetResult();
                 }
                 return new OperationMeasuredRecordStore(store);

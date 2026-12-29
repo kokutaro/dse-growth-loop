@@ -62,7 +62,7 @@ public sealed class GenerationDiagnostics(IRecordStore store, IConfiguration con
             {
                 var n=Meta(b,"documentId","dispatches");var config=b.Value["configuration"]?.AsObject();var safe=new JsonObject();
                 foreach(var f in new[]{"budgetVersion","inputTokens","outputTokens","maximumUsd"})if(config?.ContainsKey(f)==true)safe[f]=config[f]?.DeepClone();
-                foreach(var provider in new[]{"foundry","jev"})if(config?[provider] is JsonObject model)
+                foreach(var provider in new[]{"openai","foundry","jev"})if(config?[provider] is JsonObject model)
                 {var m=new JsonObject();foreach(var f in new[]{"modelId","modelVersion","deployment","inputUsdPerMillion","outputUsdPerMillion"})if(model.ContainsKey(f))m[f]=model[f]?.DeepClone();safe[provider]=m;}
                 n["configuration"]=safe;budgets.Add(n);
             }

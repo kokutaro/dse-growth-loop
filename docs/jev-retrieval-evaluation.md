@@ -1,48 +1,46 @@
-# JEV実分類を使う一次検索評価
+# OpenAI による一次検索の分類評価
 
-2026-10-03。ユーザーのJEV $5クレジット利用承認に基づき、固定ダミーを実際に分類する。Foundry再順位付け、Azure配置、RBAC変更、Cosmos性能計測はこの試験の対象外。
+新規の分類と再順位付けは OpenAI の [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) を使う。以前のリンクやスクリプト参照を維持するため、文書名と `scripts/jev_evaluation.py` には旧名が残っている。保存済みの Jev 応答はオフライン比較専用とし、その承認や測定結果を OpenAI に引き継がない。
 
-## 送信前の固定と上限
+## 無料で送信計画を確認する
 
-`evaluation/jev-plan.issue14.json` にdataset/分類体系/正規化辞書のSHA-256、jev-1.13.0、プロフィール/質問分類プロンプト版、送信本文とhash、対象断片/人物/質問への対応を固定する。ラベル・分類fixture・正解IDをJEVへ送らず、原本根拠本文と型付き質問だけを送る。非公開/参加不可/撤回/旧版の4名は分割ごとに送信前除外。同じ本文でも調整/確認の間で応答を共有しない。
-
-計画は330回（承認済み334断片、322人物/事例全体、16質問を、同一分割・同一本文・同一質問でまとめる）。型付きNoulは既存のHasDomainEvidenceに従って文書に根拠語のある問いだけを送る。質問側は必要分野・Noulを実分類する。実際の未評価Noulは0に変換しない。
-
-最大350回、並列1、自動retry 0、総額$1以内。失敗時は停止し、明示的な手動診断の正常応答を `--recovery-response` で取り込める。追加試行も350回と費用上限に含め、元の失敗は最大64k入力で予約し続ける。公式の最大64k入力トークンを各送信の予約上限にし、330×64,000×$0.042/M = **$0.88704** を保守的に予約する。単価確認日2026-10-03、入力のみ課金・出力無料。[公式価格/モデル](https://docs.typesafe.ai/models)、[公式API](https://docs.typesafe.ai/api)。これは実請求額ではなく上限見積もりで、残クレジットはユーザー申告の$5。円換算と為替日は今回設定しない。
-
-ゲート `evaluation/gates.issue14-jev.json` は同じ90%一次基準、構造化90%、ウォーム15秒、冷起動上限なし、承認予算8,000円を維持し、今回の送信計画hashを固定する。構造化/再順位付け/検索全体の待ち時間は今回のJEV分類結果だけでは合否を付けない。
-
-## 実行・秘密・再送防止
+次のコマンドは承認済みの合成データから計画を作り、全リクエストの形式と大きさを検査する。API キーを読み込まず、外部推論も実行しない。既存の計画は上書きできないため、再作成時は新しい出力先を指定する。
 
 ```sh
-# 生成は送信しない。既存計画の上書きは拒否。
-dotnet run --project src/Dse.Evaluation -- --write-jev-plan evaluation/jev-plan.issue14.json
-python3 scripts/jev_evaluation.py evaluation/jev-plan.issue14.json --out .artifacts/issue14-jev-live
-
-# 計画とゲートをコミットしてから、承認済みクレジットで送信。
-python3 scripts/jev_evaluation.py evaluation/jev-plan.issue14.json --out .artifacts/issue14-jev-live --execute --credit-budget-usd 1 --approval-reference user-20261003-issue14-jev-credit
-
-# 同じ記録を用いて調整/確認と小/大を比較。追加送信なし。
-dotnet run --project src/Dse.Evaluation -- --jev-plan evaluation/jev-plan.issue14.json --jev-capture .artifacts/issue14-jev-live/responses.json --large --out .artifacts/issue14-jev-tuning-large
-dotnet run --project src/Dse.Evaluation -- --jev-plan evaluation/jev-plan.issue14.json --jev-capture .artifacts/issue14-jev-live/responses.json --large --split final --gates evaluation/gates.issue14-jev.json --out .artifacts/issue14-jev-final-large
+mkdir -p .artifacts
+dotnet run --project src/Dse.Evaluation -- --write-openai-plan .artifacts/openai-plan.json
+python3 scripts/jev_evaluation.py .artifacts/openai-plan.json --out .artifacts/openai-capture
 ```
 
-実行キーはgit無視の`.env`の`TYPESAFE_API_KEY`または`TYPE_SAFE_API_KEY`。キーをCLI引数・ログ・Gitへ出さない。エンドポイントとモデルを固定し、HTTP redirect、SDK retry、別モデルfallbackを使わない。既存Key Vaultのユーザー権限不足をRBAC追加や資格情報取得の迂回で解消しない。
+`openai-evaluation-v1` の計画にはデータセット、分類体系、正規化辞書のハッシュ、固定モデル、プロンプト版、本文と質問、断片・人物・質問への対応を記録する。同じ分割・同じ種別・同じ入力の重複を除く。判定ラベル、正解 ID、合成の分類結果は送信しない。参照権限のない文書、撤回済み・旧版の文書、参加不可の人物は対象外とする。
 
-送信前のpendingを`responses.jsonl`へfsyncし、提供元usageと分類・Confidence・Noulを各応答で記録する。完了済みは再送しない。クラッシュ/失敗/不明な送信は予約を保持し、次回も自動再送を拒否する。途中応答を成功した全集合の結果として採点しない。送信/応答本文hash、model、キー、確率合計、最大Choice、Confidence、usageを検証する。
+`state` と `questions` をモデルに渡し、厳密な JSON Schema で `answers` を要求する。各選択肢の確率、確率最大の選択肢、分布全体に対する確信度、指定の経験を裏付ける確率を個別に検査する。根拠不足で評価しなかった経験の確率は未評価のままにする。評価器は既存の比較条件に従い、確率合計と 1 の差が 0.000001 以下の分布だけを採用する。アプリの丸め誤差許容範囲は `ChoiceProbabilityRules` で別に定義している。
 
-## 比較の読み方
+## 費用と送信条件
 
-L（語一致のみ）とJEVを使うA〜Eを、同じ本文・同じ語抽出・同じ候補上限で比較する。LにはProbability/Noulを一切使わない。語は原本本文と質問から既存ProfileExtraction.Termsで取得し、以前のfixture手書き語と区別する。A〜Eでは合成分類を全て実JEV応答へ差し替える。Noul検索条件も質問の実応答から閾値で選ぶ。
+評価用の固定モデルは `gpt-6-luna`。100 万トークン当たり入力 0.75 USD、出力 4.50 USD として計算する。[OpenAI のモデル情報](https://developers.openai.com/api/docs/models/gpt-5.4-mini)
 
-一次Recall/HitRate、Noul増分、正解なし質問の取得候補数、上限損失を人物/事例・分割・Nで別記する。最終表示順位をまだ作らないため、最終Precision/nDCG/HitRate@Kは今回も未測定。JEVの分類応答時間は取得時に記録するが、検索時には保存済み分布を使うため、検索説明全体の15秒SLOとは別。
+1 試行の予約枠は入力 16,000、出力 2,000 トークンで 0.021 USD。既定の集合は 330 件で 6.93 USD、手動診断を含む絶対上限は 350 試行で 7.35 USD。これは全試行で上限まで使用した場合の試算であり、実請求額は未確認。旧 Jev の 1 USD 枠では実行できない。
 
-今回の正解あり独立質問は分割ごとに2問で、20問の最終品質評価は引き続き未達。過去の合成分類の40%/100%を語一致のみのベースライン値として流用しない。実行結果は別runへ保存し、本番採用設定は別途判断する。
+実送信する場合は計画、試行数、費用上限の承認を別途取得する。上の Python コマンドに `--execute-openai`、`--credit-budget-usd` と承認額、`--approval-reference` と承認記録の識別子を追加する。API キーは環境変数または Git 管理外のルート `.env` の `OPENAI_API_KEY` を使う。キーを引数に渡さない。宛先は `https://api.openai.com/v1/chat/completions` に固定し、`store=false` で送信する。HTTP リダイレクト、自動再送、別モデルへの切り替えは行わない。
 
-## 今回の実測
+送信直前に `responses.jsonl` へ予約を保存する。完了済みの試行は再送せず、未確定・失敗の試行は停止して入力と出力の最大額を予約したままにする。手動診断後の `--recovery-response` は元の入力と一致する記録に限って取り込み、診断分も回数と費用に加える。
+
+## 保存済み分布で一次検索を比較する
+
+```sh
+dotnet run --project src/Dse.Evaluation -- --openai-plan .artifacts/openai-plan.json \
+  --openai-capture .artifacts/openai-capture/responses.json --large --out .artifacts/openai-tuning
+```
+
+この採点では追加の推論を行わない。確認集合を採点する場合は `--split final --gates` と、承認済み計画の SHA-256 を `openAiPlanSha256` に記録したゲートファイルを指定する。旧版の `jevPlanSha256` は Jev の記録だけに使う。
+
+L は原本文と質問から `ProfileExtraction.Terms` で抽出した語の一致だけを使う。A〜E は保存済みの分類分布を使い、人物と事例を分けて一次 Recall、HitRate、経験条件による増分、候補上限で失った正解数を記録する。最終順位と検索全体の応答時間を測定するには[再順位付けと検索比較](retrieval-experiments.md)が必要になる。
+
+## 2026-10-03 の Jev 測定記録
 
 [実JEV比較結果・記録・Todo照合](validation-results/20261003-issue-14-jev/results.md)。330件を完了、手動追加4回、合計334試行。確認集合の人物RecallはL=80%、D/E=100%だが、調整集合ではL/E=100%、D=80%。確認集合の改善を一般化せず、本番採用・LLM再順位付けは保留する。
 
-## 質問数の拡張と再評価
+### 当時の質問数の拡張と再評価
 
 [拡張案v2](../evaluation/expansion-v2/README.md)に、調整/確認それぞれ正解あり20問＋正解なし4問、計48問と原本120資料を追加した。ユーザーが追加ラベルを承認した後、新計画・選定手順を固定して168件を実分類した。調整で選定した条件を確認前に再固定し、確認20問のEは人物Recall95%／事例90%／一次HitRate19/20。[追加集合の結果](validation-results/20261003-issue-14-jev-v2/results.md)を参照。旧結果と別runとして保存し、実LLM順位と本番採用は未完了。

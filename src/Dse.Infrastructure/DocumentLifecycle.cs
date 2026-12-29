@@ -42,7 +42,7 @@ public sealed partial class DocumentUploads
                 if(doc.Value.Text("status")=="withdrawn")throw new DomainException(409,"DOCUMENT_WITHDRAWN");
                 var now=clock.GetUtcNow();var value=doc.Value.Copy();value["sourceVersion"]=value.Number("sourceVersion")+1;value["activeVersion"]=null;value["accessVersion"]=value.Number("accessVersion")+1;
                 value["status"]="queued";value["updatedAt"]=now;value["extractionState"]="pending";value["aiState"]="not_started";
-                foreach(var field in new[]{"enrichmentJobId","profileResultId","workbookCapture","workbookStructure","warnings"})value.Remove(field);
+                foreach(var field in new[]{"enrichmentJobId","profileResultId","workbookCapture","workbookStructure","workbookStructureRunId","workbookStructureRunIds","workbookStructureVersion","warnings"})value.Remove(field);
                 var version=RecordJson.New("documentVersion",id+"-v"+value.Number("sourceVersion"),actor.TenantId,actor.PrincipalId,value.Strings("scopeIds"),now);
                 version["sourceVersion"]=value.Number("sourceVersion");version["documentId"]=id;version["blobKey"]=blobKey;version["sha256"]=hash;version["mediaType"]=mime;
                 version["bytes"]=bytes.Length;version["status"]="queued";version["processorVersion"]=IngestionOptions.ProcessorVersion;

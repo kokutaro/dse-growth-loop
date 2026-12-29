@@ -39,7 +39,7 @@ public sealed partial class ReextractionGenerations(IPrimaryRepository repositor
         var generationId="doc-generation-"+Hash(root+":"+version.Value.Text("sha256")+":"+target);
         return new(){["estimateId"]=Hash(doc.ETag+":"+version.ETag+":"+generationId),["sourceEtag"]=doc.ETag,["sourceDocumentId"]=doc.Value.Text("id"),
             ["sourceSha256"]=version.Value.Text("sha256"),["generationId"]=generationId,["generationRootId"]=root,["targetFingerprint"]=target,
-            ["maximumUsd"]=configuration["maximumUsd"]?.DeepClone()??JsonValue.Create(0m),["maxCalls"]=7,["foundryMax"]=4,["jevMax"]=3,
+            ["maximumUsd"]=configuration["maximumUsd"]?.DeepClone()??JsonValue.Create(0m),["maxCalls"]=7,["structureMax"]=1,["skillExtractionMax"]=3,["classificationMax"]=3,
             ["implementationVersion"]=ImplementationVersion,["processorVersion"]=IngestionOptions.ProcessorVersion,["structureVersion"]=WorkbookRules.Version,["skillPromptVersion"]=WorkbookRules.CellSkillPrompt,
             ["alreadyApplied"]=doc.Value.Text("generationTargetFingerprint")==target};
     }
@@ -92,7 +92,7 @@ public sealed partial class ReextractionGenerations(IPrimaryRepository repositor
                 var now=clock.GetUtcNow();var doc=source.Document.Value.Copy();doc.Remove("etag");doc["id"]=generationId;doc["sourceVersion"]=1;doc["activeVersion"]=null;
                 doc["status"]="queued";doc["extractionState"]="pending";doc["aiState"]="not_started";doc["currentVersionId"]=generationId+"-v1";
                 // Drop unsupported derived attributes only from the new child; the parent/history is unchanged.
-                foreach(var field in new[]{"resumeImport","workbookCapture","workbookStructure","workbookStructureRunId","workbookStructureVersion","profileResultId","enrichmentJobId","warnings"})doc.Remove(field);
+                foreach(var field in new[]{"resumeImport","workbookCapture","workbookStructure","workbookStructureRunId","workbookStructureRunIds","workbookStructureVersion","profileResultId","enrichmentJobId","warnings"})doc.Remove(field);
                 doc["generationParentId"]=documentId;doc["generationParentEtag"]=source.Document.ETag;doc["generationOriginalVersionId"]=source.Version.Value.Text("id");doc["generationOriginalVersionEtag"]=source.Version.ETag;doc["generationImplementationVersion"]=ImplementationVersion;
                 doc["generationSourceSha256"]=source.Version.Value.Text("sha256");doc["generationRootId"]=quote["generationRootId"]!.DeepClone();
                 doc["generationTargetFingerprint"]=quote["targetFingerprint"]!.DeepClone();doc["generationState"]="staging";doc["generationEstimate"]=quote;

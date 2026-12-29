@@ -17,16 +17,24 @@ public partial class AiTests
         while (!File.Exists(Path.Combine(d!.FullName, "DseGrowthLoop.slnx"))) d = d.Parent;
         return d.FullName;
     }
-    private static string Fixture(string name) => File.ReadAllText(Path.Combine(Root, "tests/Dse.Tests/Fixtures/jev-" + name + ".json"));
+    private static string Fixture(string name) => File.ReadAllText(Path.Combine(Root, "tests/Dse.Tests/Fixtures/openai-" + name + ".json"));
     private static IConfigurationRoot Config() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
     {
-        ["Data:Mode"] = "Demo", ["Ai:Mode"] = "Live", ["AiUsage:Stopped"] = "false", ["AiUsage:LiveOptIn"] = "true",
-        ["AiUsage:DailyTokenLimit"] = "100000", ["AiUsage:DailyCallLimit"] = "10", ["AiUsage:DailyEstimatedJpyLimit"] = "100",
-        ["AiUsage:UsdToJpy"] = "150", ["AiUsage:PriceVersion"] = "test-price-v1", ["AiUsage:FxVersion"] = "test-fx-v1",
-        ["Jev:Model"] = "jev-1.13.0", ["Jev:InputUsdPerMillion"] = "0.042", ["Jev:OutputUsdPerMillion"] = "0", ["Jev:OutputLimit"] = "1000",
-        ["Foundry:Endpoint"] = "https://dummy.openai.azure.com/", ["Foundry:Deployment"] = "dummy-deployment",
-        ["Foundry:ModelId"] = "dummy-model-2026-09-28", ["Foundry:ModelVersion"] = "2026-09-28", ["Foundry:Region"] = "test", ["Foundry:Sku"] = "GlobalStandard",
-        ["Foundry:InputUsdPerMillion"] = "1", ["Foundry:OutputUsdPerMillion"] = "2", ["Foundry:OutputLimit"] = "1000"
+        ["Data:Mode"] = "Demo",
+        ["Ai:Mode"] = "Live",
+        ["AiUsage:Stopped"] = "false",
+        ["AiUsage:LiveOptIn"] = "true",
+        ["AiUsage:DailyTokenLimit"] = "100000",
+        ["AiUsage:DailyCallLimit"] = "10",
+        ["AiUsage:DailyEstimatedJpyLimit"] = "100",
+        ["AiUsage:UsdToJpy"] = "150",
+        ["AiUsage:PriceVersion"] = "test-price-v1",
+        ["AiUsage:FxVersion"] = "test-fx-v1",
+        ["OpenAI:ModelId"] = OpenAiTestModels.Pinned,
+        ["OPENAI_API_KEY"] = "dummy-openai",
+        ["OpenAI:InputUsdPerMillion"] = "0.75",
+        ["OpenAI:OutputUsdPerMillion"] = "4.5",
+        ["OpenAI:OutputLimit"] = "1000"
     }).Build();
     private static AiContext Context() => new(IdentityResolver.Demo, "job-ai-test", "prompt-v1", "taxonomy-v1", 1, [], []);
     private static ChoiceQuestion[] Questions() => [new("department", "Select a department", new Dictionary<string, string> { ["billing"] = "Billing", ["technical"] = "Technical", ["sales"] = "Sales" })];
@@ -42,7 +50,7 @@ public partial class AiTests
     }
     private static AiService Service(IConfiguration config, IRecordStore store, HttpMessageHandler handler)
     {
-        AuthorityProvider.SeedDemoAsync(store,"demo",default).GetAwaiter().GetResult();
+        AuthorityProvider.SeedDemoAsync(store, "demo", default).GetAwaiter().GetResult();
         var repo = new PrimaryRepository(store);
         return new(config, repo, new(repo), new(repo), new(store, TimeProvider.System), new AiHttpTransport(new HttpClient(handler), new Credentials(), TimeProvider.System, config), TimeProvider.System);
     }
@@ -127,13 +135,14 @@ public partial class AiTests
             var sent = candidate["evidence"]![0]!["text"]!.GetValue<string>();
             Assert.StartsWith(sent, original); Assert.DoesNotContain("末尾の未送信情報", sent);
             Assert.Null(candidate["evidence"]![0]!["documentTitle"]);
-            return Response(Foundry(JsonSerializer.Serialize(new { items = new[] { new {
-                candidateId = unit.Id, reason = unsent ? "末尾の未送信情報" : sent, evidenceIds = new[] { evidenceId }
-            } } })));
+            Assert.Null(body["response_format"]!["json_schema"]!["schema"]!["properties"]!["items"]!["items"]!["properties"]!["reason"]);
+            var item = new JsonObject { ["candidateId"] = unit.Id, ["evidenceIds"] = new JsonArray(evidenceId) };
+            if (unsent) item["reason"] = "末尾の未送信情報";
+            return Response(OpenAiReply(new JsonObject { ["items"] = new JsonArray(item) }.ToJsonString()));
         });
         var config = Config(); config["AiUsage:MaxInputTokens"] = "3000";
         using var service = Service(config, store, handler);
-        var result = await service.RerankAsync(Context() with { PromptVersion = "search-rerank-v2", Candidates = [unit], EvidenceBytesPerCandidate = 1200 }, "運用改善", default);
+        var result = await service.RerankAsync(Context() with { PromptVersion = "search-rerank-v3", Candidates = [unit], EvidenceBytesPerCandidate = 1200 }, "運用改善", default);
         Assert.Equal(unsent ? AiStatus.Failed : AiStatus.Succeeded, result.Status);
         Assert.Equal(1, handler.Calls);
         var run = (await store.ReadAsync(partition, result.RunId, default))!.Value;
@@ -143,20 +152,34 @@ public partial class AiTests
         Assert.True(cut["sentBytes"]!.GetValue<int>() < 1200);
         if (!unsent)
         {
-            Assert.True((await service.RerankAsync(Context() with { PromptVersion = "search-rerank-v2", Candidates = [unit], EvidenceBytesPerCandidate = 1200 }, "運用改善", default)).Cached);
+            var reason = Assert.Single(result.Value!.Items).Reason;
+            Assert.StartsWith(reason, original);
+            Assert.Equal(cut["sentBytes"]!.GetValue<int>(), System.Text.Encoding.UTF8.GetByteCount(reason));
+            Assert.True((await service.RerankAsync(Context() with { PromptVersion = "search-rerank-v3", Candidates = [unit], EvidenceBytesPerCandidate = 1200 }, "運用改善", default)).Cached);
             Assert.Equal(1, handler.Calls);
         }
     }
 
     [Fact]
-    public async Task Official_choice_keeps_distribution_confidence_usage_and_versioned_cache()
+    public async Task OpenAI_choice_keeps_distribution_confidence_usage_and_versioned_cache()
     {
         var store = new MemoryRecordStore(); var config = Config();
+        var clientIds = new List<string>();
         var handler = new Handler(async (request, ct) =>
         {
-            Assert.Equal("https://api.typesafe.ai/v1/systemone", request.RequestUri!.AbsoluteUri);
+            clientIds.Add(Assert.Single(request.Headers.GetValues("X-Client-Request-Id")));
+            Assert.Equal("https://api.openai.com/v1/chat/completions", request.RequestUri!.AbsoluteUri);
             Assert.Equal("Bearer", request.Headers.Authorization!.Scheme);
             var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
+            Assert.False(body["store"]!.GetValue<bool>());
+            Assert.Equal(1000, body["max_completion_tokens"]!.GetValue<int>());
+            var format = body["response_format"]!["json_schema"]!;
+            Assert.True(format["strict"]!.GetValue<bool>());
+            Assert.Equal("decide", format["name"]!.GetValue<string>());
+            var distribution = format["schema"]!["properties"]!["answers"]!["properties"]!["department"]!["properties"]!["probabilities"]!;
+            Assert.False(distribution["additionalProperties"]!.GetValue<bool>());
+            Assert.Equal(3, distribution["required"]!.AsArray().Count);
+            body = JsonNode.Parse(body["messages"]![1]!["content"]!.GetValue<string>())!;
             Assert.Equal("choice", body["questions"]!["department"]!["type"]!.GetValue<string>());
             Assert.NotNull(body["questions"]!["department"]!["criteria"]!["sales"]);
             var response = Response(Fixture("choice")); response.Headers.Add("x-request-id", "dummy-request-id"); return response;
@@ -170,6 +193,8 @@ public partial class AiTests
         var run = (await store.ReadAsync(RecordPartition.Catalog("demo"), first.RunId, default))!.Value;
         Assert.Equal(318, run["trace"]!["inputTokens"]!.GetValue<long>());
         Assert.Equal("dummy-request-id", run["trace"]!["providerRequestIds"]![0]!.GetValue<string>());
+        var requestBytes = System.Text.Encoding.UTF8.GetBytes($"openai-client-v1|{first.RunId}|1");
+        Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(requestBytes)), Assert.Single(clientIds));
         Assert.DoesNotContain("Dummy billing request", run.ToJsonString());
         Assert.DoesNotContain("dummy-secret", run.ToJsonString());
         Assert.True((await Decide(service)).Cached);
@@ -201,20 +226,24 @@ public partial class AiTests
     [InlineData("duplicate", AiFailure.InvalidJson)]
     [InlineData("duplicate_probability", AiFailure.SchemaMismatch)]
     [InlineData("usage", AiFailure.SchemaMismatch)]
-    public async Task Invalid_Jev_response_never_succeeds(string change, AiFailure expected)
+    public async Task Invalid_OpenAI_response_never_succeeds(string change, AiFailure expected)
     {
         var json = JsonNode.Parse(Fixture("choice"))!;
-        var answer = json["answers"]!["department"]!;
+        var message = json["choices"]![0]!["message"]!;
+        var content = JsonNode.Parse(message["content"]!.GetValue<string>())!;
+        var answer = content["answers"]!["department"]!;
         switch (change)
         {
             case "missing": answer["probabilities"]!.AsObject().Remove("sales"); break;
             case "range": answer["confidence"] = 1.1; break;
             case "sum": answer["probabilities"]!["sales"] = .5; break;
             case "choice": answer["choice"] = "sales"; break;
-            case "model": json["model"] = "jev-latest"; break;
-            case "usage": json["usage"]!["input_tokens"] = -1; break;
+            case "model": json["model"] = "gpt-latest"; break;
+            case "usage": json["usage"]!["prompt_tokens"] = -1; break;
         }
-        var payload = change switch { "json" => "{broken", "duplicate_probability" => json.ToJsonString().Replace("\"sales\":", "\"sales\":0,\"sales\":"), "duplicate" => json.ToJsonString().Replace("{\"model\":", "{\"model\":\"unexpected\",\"model\":"), _ => json.ToJsonString() };
+        message["content"] = change == "duplicate_probability"
+            ? content.ToJsonString().Replace("\"sales\":", "\"sales\":0,\"sales\":") : content.ToJsonString();
+        var payload = change switch { "json" => "{broken", "duplicate" => json.ToJsonString().Replace("{\"model\":", "{\"model\":\"unexpected\",\"model\":"), _ => json.ToJsonString() };
         var handler = new Handler((_, _) => Task.FromResult(Response(payload)));
         using var service = Service(Config(), new MemoryRecordStore(), handler);
         var result = await Decide(service);
@@ -229,7 +258,9 @@ public partial class AiTests
     public async Task Classification_schema_failure_records_only_a_bounded_validation_tag(string change, string tag)
     {
         var payload = JsonNode.Parse(Fixture("choice"))!;
-        var answer = payload["answers"]!["department"]!;
+        var message = payload["choices"]![0]!["message"]!;
+        var content = JsonNode.Parse(message["content"]!.GetValue<string>())!;
+        var answer = content["answers"]!["department"]!;
         switch (change)
         {
             case "missing": answer["probabilities"]!.AsObject().Remove("sales"); break;
@@ -237,6 +268,7 @@ public partial class AiTests
             case "sum": answer["probabilities"]!["sales"] = .5; break;
             case "choice": answer["choice"] = "sales"; break;
         }
+        message["content"] = content.ToJsonString();
         var store = new MemoryRecordStore();
         var handler = new Handler((_, _) => Task.FromResult(Response(payload.ToJsonString())));
         using var service = Service(Config(), store, handler);
@@ -304,9 +336,10 @@ public partial class AiTests
         Assert.True(day.Value["tokens"]!.GetValue<long>() >= 9000);
     }
 
-    private static string Foundry(string content, string finish = "stop", bool refusal = false) => JsonSerializer.Serialize(new
+    private static string OpenAiReply(string content, string finish = "stop", bool refusal = false) => JsonSerializer.Serialize(new
     {
-        model = "dummy-model-2026-09-28", choices = new[] { new { finish_reason = finish, message = new { content, refusal = refusal ? "no" : null } } },
+        model = OpenAiTestModels.Pinned,
+        choices = new[] { new { finish_reason = finish, message = new { content, refusal = refusal ? "no" : null } } },
         usage = new { prompt_tokens = 20, completion_tokens = 30 }
     });
     [Theory]
@@ -316,13 +349,13 @@ public partial class AiTests
     [InlineData("id", AiFailure.InventedId)]
     [InlineData("schema", AiFailure.SchemaMismatch)]
     [InlineData("json", AiFailure.InvalidJson)]
-    public async Task Foundry_rejects_refusal_truncation_invalid_JSON_schema_and_invented_evidence(string mode, AiFailure failure)
+    public async Task OpenAI_rejects_refusal_truncation_invalid_JSON_schema_and_invented_evidence(string mode, AiFailure failure)
     {
         var content = mode switch { "schema" => "{}", "json" => "broken", "id" => "{\"text\":\"dummy\",\"evidenceIds\":[\"invented\"]}", _ => "{\"text\":\"dummy\",\"evidenceIds\":[]}" };
         var handler = new Handler((request, _) =>
         {
-            Assert.EndsWith("/openai/v1/chat/completions", request.RequestUri!.AbsoluteUri);
-            return Task.FromResult(Response(Foundry(content, mode is "length" or "content_filter" ? mode : "stop", mode == "refusal")));
+            Assert.Equal("https://api.openai.com/v1/chat/completions", request.RequestUri!.AbsoluteUri);
+            return Task.FromResult(Response(OpenAiReply(content, mode is "length" or "content_filter" ? mode : "stop", mode == "refusal")));
         });
         using var service = Service(Config(), new MemoryRecordStore(), handler);
         var result = await service.SummarizeAsync(Context(), "dummy", default);
@@ -379,7 +412,7 @@ public partial class AiTests
     public async Task Durable_ledger_competition_crash_recovery_and_UTC_rollover()
     {
         var root = Path.Combine(Path.GetTempPath(), "ai-ledger-" + Guid.NewGuid().ToString("N"));
-        var clock = new Clock(); var config = Config(); var limits = AiLimits.Read(config); var model = AiModel.Read(config, "Jev", limits.OutputTokens);
+        var clock = new Clock(); var config = Config(); var limits = AiLimits.Read(config); var model = AiModel.Read(config, limits.OutputTokens);
         try
         {
             AiLedger Ledger() => new(new LocalRecordStore(new LocalIngestionFiles(root)), clock);
@@ -392,8 +425,8 @@ public partial class AiTests
             var restarted = Ledger();
             await Assert.ThrowsAsync<AiException>(() => restarted.ReserveAsync("demo", "run-new", model, limits, 8000, 1000, default));
             await Assert.ThrowsAsync<ArgumentException>(() => restarted.RecoverSlotAsync("demo", reserved.Id, false, default));
-            await Assert.ThrowsAsync<ArgumentException>(()=>restarted.RecoverSlotAsync("demo",reserved.Id,true,default));
-            await restarted.RecoverSlotAsync("demo", reserved.Id, true, default,new(true,true,true,"reviewed-approval","provider-stop-proof",new string('a',64)));
+            await Assert.ThrowsAsync<ArgumentException>(() => restarted.RecoverSlotAsync("demo", reserved.Id, true, default));
+            await restarted.RecoverSlotAsync("demo", reserved.Id, true, default, new(true, true, true, "reviewed-approval", "provider-stop-proof", new string('a', 64)));
             var strict = limits with { DailyTokens = 9000 };
             Assert.Equal(AiFailure.Budget, (await Assert.ThrowsAsync<AiException>(() => restarted.ReserveAsync("demo", "run-next", model, strict, 8000, 1000, default))).Failure);
             clock.Now = clock.Now.AddDays(1);
@@ -417,7 +450,7 @@ public partial class AiTests
     [InlineData("money")]
     public async Task Parallel_reservations_cannot_exceed_any_daily_ceiling(string ceiling)
     {
-        var store = new MemoryRecordStore(); var config = Config(); var model = AiModel.Read(config, "Jev", 1000);
+        var store = new MemoryRecordStore(); var config = Config(); var model = AiModel.Read(config, 1000);
         var limits = AiLimits.Read(config) with { Concurrency = 8 };
         limits = ceiling switch { "calls" => limits with { DailyCalls = 1 }, "tokens" => limits with { DailyTokens = 9000 }, _ => limits with { DailyJpy = model.Cost(8000, 1000, limits) } };
         var outcomes = await Task.WhenAll(Enumerable.Range(0, 8).Select(async i =>
@@ -432,7 +465,7 @@ public partial class AiTests
     public async Task Provider_overrun_blocks_following_calls_even_next_day()
     {
         var clock = new Clock(); var store = new MemoryRecordStore(); var config = Config(); var limits = AiLimits.Read(config);
-        var model = AiModel.Read(config, "Jev", 1000); var ledger = new AiLedger(store, clock);
+        var model = AiModel.Read(config, 1000); var ledger = new AiLedger(store, clock);
         var reservation = await ledger.ReserveAsync("demo", "run-test", model, limits, 8000, 1000, default);
         await ledger.SettleAsync(reservation, new(8001, 1000, false), model, limits, default);
         clock.Now = clock.Now.AddDays(1);
@@ -442,35 +475,62 @@ public partial class AiTests
     [Fact]
     public async Task Ledger_cancellation_retains_shared_slot_until_provider_quiescence_before_disabled_admission()
     {
-        using var cancel=new CancellationTokenSource();
-        var pending=new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var handler=new Handler((_,_)=>{cancel.Cancel();return pending.Task;});
-        var store=new MemoryRecordStore();using var service=Service(Config(),store,handler);
+        using var cancel = new CancellationTokenSource();
+        var pending = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = new Handler((_, _) => { cancel.Cancel(); return pending.Task; });
+        var store = new MemoryRecordStore(); using var service = Service(Config(), store, handler);
         try
         {
-            var result=await Decide(service,ct:cancel.Token).WaitAsync(TimeSpan.FromSeconds(5));Assert.Equal(AiFailure.Cancelled,result.Failure);Assert.Equal(1,handler.Calls);
-            var gate=(await store.ReadAsync(RecordPartition.Catalog("demo"),"system-ai-gate",default))!;var id=Assert.Single(gate.Value.Strings("active"));
-            var ledger=new AiLedger(store,TimeProvider.System);var disabled=AiLimits.Read(AccountingOff());var model=AiModel.Read(AccountingOff(),"Jev",1000);
-            Assert.Equal(AiFailure.Busy,(await Assert.ThrowsAsync<AiException>(()=>ledger.ReserveAsync("demo","new-mode-call",model,disabled,100,100,default))).Failure);
-            await Assert.ThrowsAsync<ArgumentException>(()=>ledger.RecoverSlotAsync("demo",id,true,default));
+            var result = await Decide(service, ct: cancel.Token).WaitAsync(TimeSpan.FromSeconds(5)); Assert.Equal(AiFailure.Cancelled, result.Failure); Assert.Equal(1, handler.Calls);
+            var gate = (await store.ReadAsync(RecordPartition.Catalog("demo"), "system-ai-gate", default))!; var id = Assert.Single(gate.Value.Strings("active"));
+            var ledger = new AiLedger(store, TimeProvider.System); var disabled = AiLimits.Read(AccountingOff()); var model = AiModel.Read(AccountingOff(), 1000);
+            Assert.Equal(AiFailure.Busy, (await Assert.ThrowsAsync<AiException>(() => ledger.ReserveAsync("demo", "new-mode-call", model, disabled, 100, 100, default))).Failure);
+            await Assert.ThrowsAsync<ArgumentException>(() => ledger.RecoverSlotAsync("demo", id, true, default));
             pending.TrySetResult(Response(Fixture("choice"))); // Provider completion is independently confirmed before recovery.
-            await ledger.RecoverSlotAsync("demo",id,true,default,new(true,true,true,"offline-reviewed","provider-stop-proof",new string('a',64)));
-            var next=await ledger.ReserveAsync("demo","new-mode-call",model,disabled,100,100,default);Assert.True(next.AccountingDisabled);
-            await ledger.SettleAsync(next,new(90,90,false),model,disabled,default);Assert.Equal(1,handler.Calls);
+            await ledger.RecoverSlotAsync("demo", id, true, default, new(true, true, true, "offline-reviewed", "provider-stop-proof", new string('a', 64)));
+            var next = await ledger.ReserveAsync("demo", "new-mode-call", model, disabled, 100, 100, default); Assert.True(next.AccountingDisabled);
+            await ledger.SettleAsync(next, new(90, 90, false), model, disabled, default); Assert.Equal(1, handler.Calls);
         }
-        finally {pending.TrySetResult(Response(Fixture("choice")));}
+        finally { pending.TrySetResult(Response(Fixture("choice"))); }
     }
 
     [Theory]
-    [InlineData("Jev:Endpoint", "https://intermediary.invalid/v1/systemone")]
-    [InlineData("Jev:Model", "jev-latest")]
-    [InlineData("Foundry:ModelVersion", "latest")]
-    [InlineData("Foundry:Sku", "ProvisionedManaged")]
-    [InlineData("Foundry:Endpoint", "http://dummy.openai.azure.com/")]
-    public void Model_contract_rejects_alias_unapproved_endpoint_and_non_metered_SKU(string key, string value)
+    [InlineData("OpenAI:Endpoint", "https://intermediary.invalid/v1/chat/completions")]
+    [InlineData("OpenAI:Endpoint", "https://api.openai.com.evil.example/v1/chat/completions")]
+    [InlineData("OpenAI:ModelId", "gpt-5.4-mini")]
+    [InlineData("OpenAI:ModelId", "gpt-gpt-6-luna-2026-03-17")]
+    [InlineData("OpenAI:ModelId", "gpt-latest-2026-01-01")]
+    [InlineData("OpenAI:ModelId", "gpt-5.4-mini-2026-02-30")]
+    [InlineData("OpenAI:OutputUsdPerMillion", "0")]
+    public void Model_contract_rejects_alias_unapproved_endpoint_and_missing_price(string key, string value)
     {
         var config = Config(); config[key] = value;
-        Assert.Throws<InvalidOperationException>(() => AiModel.Read(config, key.StartsWith("Jev") ? "Jev" : "Foundry", 1000));
+        Assert.Throws<InvalidOperationException>(() => AiModel.Read(config, 1000));
+    }
+
+    [Theory]
+    [InlineData("Demo", "Disabled", "local-store", true)]
+    [InlineData("Demo", "Disabled", "", false)]
+    [InlineData("Demo", "Ledger", "local-store", false)]
+    [InlineData("Azure", "Disabled", "local-store", false)]
+    public void Luna_alias_is_limited_to_local_demo_without_ledger(string mode, string accounting, string path, bool allowed)
+    {
+        var config = Config();
+        config["Data:Mode"] = mode;
+        config["Data:LocalPath"] = path;
+        config["AiUsage:AccountingMode"] = accounting;
+        config["OpenAI:ModelId"] = "gpt-6-luna";
+        if (!allowed)
+        {
+            Assert.Throws<InvalidOperationException>(() => AiModel.Read(config, 1000));
+            return;
+        }
+        var model = AiModel.Read(config, 1000);
+        Assert.Equal("gpt-6-luna", model.ModelId);
+        var response = JsonNode.Parse(Fixture("choice"))!.AsObject();
+        Assert.Equal(AiFailure.ModelMismatch, Assert.Throws<AiException>(() => AiCodecs.OpenAiContent(response, model)).Failure);
+        response["model"] = model.ModelId;
+        Assert.NotNull(AiCodecs.OpenAiContent(response, model)["answers"]);
     }
 
     [Fact]
@@ -488,29 +548,24 @@ public partial class AiTests
         }
     }
 
-    private sealed class Token : Azure.Core.TokenCredential
+    [Theory]
+    [InlineData(null)]
+    [InlineData(" ")]
+    [InlineData("dummy\r\nheader")]
+    public async Task Missing_or_invalid_OpenAI_key_fails_before_dispatch(string? invalid)
     {
-        public string[] Scopes = [];
-        public override Azure.Core.AccessToken GetToken(Azure.Core.TokenRequestContext context, CancellationToken ct) => throw new NotSupportedException();
-        public override ValueTask<Azure.Core.AccessToken> GetTokenAsync(Azure.Core.TokenRequestContext context, CancellationToken ct)
-        { Scopes = context.Scopes; return ValueTask.FromResult(new Azure.Core.AccessToken("dummy-mi-token", DateTimeOffset.UtcNow.AddMinutes(10))); }
-    }
-    [Fact]
-    public async Task Jev_secret_comes_from_pinned_Key_Vault_version_and_Foundry_uses_Entra()
-    {
-        var config = Config(); config["KeyVault:Uri"] = "https://dummy.vault.azure.net/";
-        config["Jev:SecretVersion"] = new string('a', 32); var token = new Token();
-        var handler = new Handler((request, _) =>
-        {
-            Assert.Equal("https://dummy.vault.azure.net/secrets/jev-api-key/" + new string('a', 32) + "?api-version=2025-07-01", request.RequestUri!.AbsoluteUri);
-            Assert.Equal("dummy-mi-token", request.Headers.Authorization!.Parameter);
-            return Task.FromResult(Response("{\"value\":\"dummy-vault-secret\"}"));
-        });
-        using var http = new HttpClient(handler); var credentials = new AzureAiCredentials(http, token, config);
-        Assert.Equal("dummy-vault-secret", await credentials.BearerAsync("Jev", default));
-        Assert.Equal("https://vault.azure.net/.default", Assert.Single(token.Scopes));
-        Assert.Equal("dummy-mi-token", await credentials.BearerAsync("Foundry", default));
-        Assert.Equal("https://ai.azure.com/.default", Assert.Single(token.Scopes)); Assert.Equal(1, handler.Calls);
+        var config = Config();
+        var credentials = new OpenAiCredentials(config);
+        Assert.Equal("dummy-openai", await credentials.BearerAsync("OpenAI", default));
+        config["OPENAI_API_KEY"] = invalid;
+        var handler = new Handler((_, _) => throw new Xunit.Sdk.XunitException("Unexpected external call"));
+        using var transport = new AiHttpTransport(new HttpClient(handler), credentials, TimeProvider.System, config);
+        var model = AiModel.Read(config, 1000);
+        var error = await Assert.ThrowsAsync<AiException>(() => transport.SendAsync(model,
+            new JsonObject { ["model"] = model.ModelId }, 1024, default));
+        Assert.Equal(AiFailure.Unauthorized, error.Failure);
+        Assert.True(error.InferenceNotDispatched);
+        Assert.Equal(0, handler.Calls);
     }
 
     [Fact]
@@ -537,7 +592,7 @@ public partial class AiTests
     }
 
     [Fact]
-    public async Task Foundry_success_uses_strict_schema_output_cap_and_grounded_candidate_ids()
+    public async Task OpenAI_success_uses_strict_schema_output_cap_and_grounded_candidate_ids()
     {
         var store = new MemoryRecordStore(); await DemoRecords.SeedAsync(store, "demo", default);
         var unit = (await new MemoryProjectionRepository(store).FindAsync(new([], [], ["dummy"]), IdentityResolver.Demo.Search, default))[0];
@@ -545,14 +600,14 @@ public partial class AiTests
         var handler = new Handler(async (request, ct) =>
         {
             var body = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!;
-            Assert.Equal("dummy-deployment", body["model"]!.GetValue<string>());
+            Assert.Equal(OpenAiTestModels.Pinned, body["model"]!.GetValue<string>());
             Assert.Equal(1000, body["max_completion_tokens"]!.GetValue<int>());
             Assert.True(body["response_format"]!["json_schema"]!["strict"]!.GetValue<bool>());
             var operation = body["response_format"]!["json_schema"]!["name"]!.GetValue<string>();
             var item = new JsonObject { ["text"] = "Dummy", ["evidenceIds"] = RecordJson.Array([evidenceId]) };
-            if (operation == "rerank") { item.Remove("text"); item["candidateId"] = unit.Id; item["reason"] = "Dummy reason"; }
+            if (operation == "rerank") { item.Remove("text"); item["candidateId"] = unit.Id; }
             var content = operation == "summarize" ? item : new JsonObject { ["items"] = new JsonArray(item) };
-            return Response(Foundry(content.ToJsonString()));
+            return Response(OpenAiReply(content.ToJsonString()));
         });
         using var service = Service(Config(), store, handler);
         var context = Context() with { Candidates = [unit], Evidence = unit.EvidenceRefs };
@@ -572,11 +627,14 @@ public partial class AiTests
         var units = await new MemoryProjectionRepository(store).FindAsync(new([], [], ["dummy"]), IdentityResolver.Demo.Search, default);
         var unit = units.Single(x => x.EntityId == "demo-person-01");
         var other = units.Single(x => x.EntityId == "demo-person-02");
-        var content = JsonSerializer.Serialize(new { items = new[] { new {
-            candidateId = field == "candidate" ? "invented" : unit.Id, reason = "Dummy reason",
+        var content = JsonSerializer.Serialize(new
+        {
+            items = new[] { new {
+            candidateId = field == "candidate" ? "invented" : unit.Id,
             evidenceIds = new[] { field == "evidence" ? other.EvidenceRefs![0].Id : unit.EvidenceRefs![0].Id }
-        } } });
-        var handler = new Handler((_, _) => Task.FromResult(Response(Foundry(content))));
+        } }
+        });
+        var handler = new Handler((_, _) => Task.FromResult(Response(OpenAiReply(content))));
         using var service = Service(Config(), store, handler);
         var result = await service.RerankAsync(Context() with { Candidates = [unit, other] }, "Dummy", default);
         Assert.Equal(AiFailure.InventedId, result.Failure); Assert.Null(result.Value); Assert.Equal(1, handler.Calls);
@@ -588,7 +646,7 @@ public partial class AiTests
     [InlineData("duplicate-field")]
     public async Task Knowledge_draft_uses_authoritative_conversation_evidence_and_rejects_bad_sections(string mode)
     {
-        var store = new MemoryRecordStore(); await AuthorityProvider.SeedDemoAsync(store,"demo",default); var config = Config(); var repo = new PrimaryRepository(store);
+        var store = new MemoryRecordStore(); await AuthorityProvider.SeedDemoAsync(store, "demo", default); var config = Config(); var repo = new PrimaryRepository(store);
         var chat = new ConversationService(repo, new(), new(config), TimeProvider.System);
         var challenge = await chat.CreateAsync(IdentityResolver.Demo, "knowledge-draft-0001", new("架空", "ダミー"), default);
         var sid = challenge.Text("sessionId"); var session = await chat.SessionAsync(IdentityResolver.Demo, sid, default);
@@ -601,20 +659,35 @@ public partial class AiTests
             Assert.Contains("reuseConditions", body["messages"]![0]!["content"]!.GetValue<string>());
             var input = JsonNode.Parse(body["messages"]![1]!["content"]!.GetValue<string>())!;
             Assert.Equal("前提は不明", input["evidence"]![0]!["text"]!.GetValue<string>());
-            var content = new JsonObject { ["sections"] = new JsonArray(KnowledgeSummary.Fields.Select((f, i) => (JsonNode)new JsonObject
-            { ["field"] = mode == "duplicate-field" && i == 5 ? "challenge" : f, ["text"] = "前提は不明", ["basis"] = "participant_report",
-              ["evidenceIds"] = RecordJson.Array(mode == "missing-evidence" ? [] : [mode == "invented" ? "invented-id" : message.Text("id")]) }).ToArray()) };
-            return Response(Foundry(content.ToJsonString()));
+            Assert.Equal("e1", input["evidence"]![0]!["id"]!.GetValue<string>());
+            Assert.DoesNotContain(message.Text("id"), body.ToJsonString());
+            var itemSchema = body["response_format"]!["json_schema"]!["schema"]!["properties"]!["sections"]!["items"]!;
+            Assert.Equal("e1", Assert.Single(itemSchema["properties"]!["evidenceIds"]!["items"]!["enum"]!.AsArray())!.GetValue<string>());
+            var content = new JsonObject
+            {
+                ["sections"] = new JsonArray(KnowledgeSummary.Fields.Select((f, i) => (JsonNode)new JsonObject
+                {
+                    ["field"] = mode == "duplicate-field" && i == 5 ? "challenge" : f,
+                    ["text"] = "前提は不明",
+                    ["basis"] = "participant_report",
+                    ["evidenceIds"] = RecordJson.Array(mode == "missing-evidence" ? [] : [mode == "invented" ? "invented-id" : "e1"])
+                }).ToArray())
+            };
+            return Response(OpenAiReply(content.ToJsonString()));
         });
         using var service = Service(config, store, handler);
-        var context = new AiContext(IdentityResolver.Demo, "draft-job-0001", "knowledge-draft-v1", Retriever.TaxonomyVersion, session.Value.Number("sourceVersion"), [], [], sid) { ConversationEvidenceIds = [message.Text("id")] };
+        var context = new AiContext(IdentityResolver.Demo, "draft-job-0001", "knowledge-draft-v2", Retriever.TaxonomyVersion, session.Value.Number("sourceVersion"), [], [], sid) { ConversationEvidenceIds = [message.Text("id")] };
         var result = await service.DraftAsync(context, default);
         Assert.Equal(mode == "valid" ? AiStatus.Succeeded : AiStatus.Failed, result.Status);
-        if (mode == "valid") Assert.Equal(6, result.Value!.Sections.Length);
+        if (mode == "valid")
+        {
+            Assert.Equal(6, result.Value!.Sections.Length);
+            Assert.All(result.Value.Sections, section => Assert.Equal(message.Text("id"), Assert.Single(section.EvidenceIds)));
+        }
         else { Assert.Null(result.Value); Assert.Equal(mode == "duplicate-field" ? AiFailure.SchemaMismatch : AiFailure.InventedId, result.Failure); }
         Assert.Equal(1, handler.Calls);
         var run = (await repo.ReadAsync(RecordPartition.Conversation("demo", sid), result.RunId, default))!.Value;
-        Assert.Equal("knowledge-draft-v1", run["trace"]!["promptVersion"]!.GetValue<string>());
+        Assert.Equal("knowledge-draft-v2", run["trace"]!["promptVersion"]!.GetValue<string>());
         Assert.DoesNotContain("前提は不明", run.ToJsonString());
         await Assert.ThrowsAsync<DomainException>(() => service.DraftAsync(context with { Actor = IdentityResolver.DemoPerson("demo-person-02")! }, default));
         await Assert.ThrowsAsync<DomainException>(() => service.DraftAsync(context with { ConversationEvidenceIds = ["forged-message-id"] }, default));

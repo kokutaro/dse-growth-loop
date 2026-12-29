@@ -16,7 +16,7 @@ from env_config import ROOT
 
 PROVIDERS = ("Microsoft.App", "Microsoft.OperationalInsights", "Microsoft.Insights",
              "Microsoft.ContainerRegistry", "Microsoft.Storage", "Microsoft.DocumentDB",
-             "Microsoft.KeyVault", "Microsoft.ManagedIdentity", "Microsoft.CognitiveServices",
+             "Microsoft.KeyVault", "Microsoft.ManagedIdentity",
              "Microsoft.Consumption")
 SCENARIOS = ("environment-review", "deployment", "entra", "managed-identity", "live-ai",
              "zero-scale", "recovery", "redeploy-rollback-stop", "cost-reconciliation")
@@ -87,15 +87,6 @@ def permissions(value):
     return result
 
 
-def models(value):
-    result = []
-    for row in rows(value):
-        model = row.get("model") or {}
-        result.append(dict(fields(row, ("kind",)), model=fields(model, ("name", "version", "format", "lifecycleStatus")),
-                           skus=[fields(s, ("name", "capacity")) for s in rows(model.get("skus") or [])]))
-    return result
-
-
 def quotas(value):
     return [dict(fields(r, ("currentValue", "limit", "unit")), name=fields(r.get("name") or {}, ("value",))) for r in rows(value)]
 
@@ -134,7 +125,7 @@ def az(command, subscription):
     return ["az", *command, "--subscription", subscription, "--only-show-errors", "--output", "json"]
 
 
-def preflight(subscription, location, foundry_location, environment="dse-environment"):
+def preflight(subscription, location, environment="dse-environment"):
     checks = []
 
     def read(check_id, command, project, acceptable=lambda data: True):
@@ -162,8 +153,6 @@ def preflight(subscription, location, foundry_location, environment="dse-environ
                         *([("resource-group", f"/subscriptions/{subscription}/resourceGroups/{RG}")] if group.get("data") is True else [])]:
         read("permissions-" + name, ["rest", "--method", "get", "--url",
              "https://management.azure.com" + scope + "/providers/Microsoft.Authorization/permissions?api-version=2022-04-01"], permissions)
-    read("foundry-model-catalog", ["cognitiveservices", "model", "list", "--location", foundry_location], models)
-    read("foundry-quota", ["cognitiveservices", "usage", "list", "--location", foundry_location], quotas)
     read("app-quota", ["rest", "--method", "get", "--url",
          f"https://management.azure.com/subscriptions/{subscription}/providers/Microsoft.App/locations/{location}/usages?api-version=2025-07-01"],
          lambda v: quotas(v["value"]), lambda v: environment_quota_available(v, existing_environment))
@@ -261,7 +250,6 @@ def main():
     parser.add_argument("--out", type=Path, default=ROOT / "docs/validation-results")
     parser.add_argument("--subscription")
     parser.add_argument("--location", default="japaneast")
-    parser.add_argument("--foundry-location", default="japaneast")
     parser.add_argument("--app", choices=tuple(APP_ENVIRONMENTS), default="dse-api")
     parser.add_argument("--environment", choices=tuple(sorted(set(APP_ENVIRONMENTS.values()))))
     args = parser.parse_args()
@@ -269,7 +257,7 @@ def main():
         parser.error("run-id は英数字・ハイフン・下線の1〜80文字で指定してください。")
     if args.action != "local" and (not args.subscription or not re.fullmatch(r"[A-Za-z0-9-]+", args.subscription)):
         parser.error("読み取り先の --subscription を明示してください。CLIの既定先には依存しません。")
-    if any(not re.fullmatch(r"[a-z0-9]+", v) for v in (args.location, args.foundry_location)):
+    if not re.fullmatch(r"[a-z0-9]+", args.location):
         parser.error("リージョン識別子が不正です。")
     environment = args.environment or APP_ENVIRONMENTS[args.app]
     if args.action in ("preflight", "replicas") and APP_ENVIRONMENTS[args.app] != environment:
@@ -283,9 +271,9 @@ def main():
         commit, dirty = revision()
         report = new_report(args.run_id, args.action, commit, dirty)
         report["target"] = {"subscription": args.subscription, "resourceGroup": RG,
-                            "location": args.location, "foundryLocation": args.foundry_location,
+                            "location": args.location,
                             "app": args.app, "environment": environment}
-        report["checks"] = local() if args.action == "local" else preflight(args.subscription, args.location, args.foundry_location, environment) if args.action == "preflight" else replicas(args.subscription, args.app, environment)
+        report["checks"] = local() if args.action == "local" else preflight(args.subscription, args.location, environment) if args.action == "preflight" else replicas(args.subscription, args.app, environment)
         if args.action == "replicas":
             report["stopSnapshotConfirmed"] = confirmed_stopped(report["checks"])
         report["finishedAt"] = utc_now()

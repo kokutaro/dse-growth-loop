@@ -2,6 +2,8 @@
 
 Issue #13 の実装と承認済みダミーライブ検証。全件ダミー専用。公開知識の紹介と会話全体の公開承認は別であり、ONにしても公開範囲や分析同意は変わらない。
 
+現行の Live 構成では、有用性判定、質問分類、事例の再順位付けを [OpenAI API](ai-adapters.md) で行う。[移行後のローカル動作確認](validation-results/20261227-openai-local/results.md)で出典付きの事例を1件投稿した。以下の過去の検証結果は移行前の構成で測定した。
+
 ## 処理と保存契約
 
 人間のメッセージと `messageCommitted` Job を会話パーティションで同時保存する。APIはその後、既存の取込Queueへ `tenantId/jobId/version/sessionId` のみ通知する。通知失敗は送信成功を取り消さず、Workerの `--reconcile` がcatalogのChallengeからSessionを辿って未完了Jobを再通知する。Queueは配送ヒント、Message/Jobが正本。

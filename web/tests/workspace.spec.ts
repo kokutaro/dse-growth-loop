@@ -13,6 +13,26 @@ async function read(request: APIRequestContext, url: string, options: Parameters
 
 
 const owner = { 'X-Demo-Person': 'demo-person-01' };
+
+test('4人専用の検証ではマイページと旧チャットで同じ5つの役割を表示する', async ({ page }) => {
+  const demoEngineers = ['M01', 'M02', 'E01', 'E02'].map((label, i) => ({
+    personId: 'demo-person-0' + (i + 4), label,
+  }));
+  await page.setViewportSize({ width: 375, height: 700 });
+  await page.route('**/api/config', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), demoEngineers, demoEngineersOnly: true } });
+  });
+  for (const [url, label] of [['/#profile', 'ローカル検証の役割'], ['/validation.html', 'ローカルテスト主体']]) {
+    await page.goto(url);
+    const picker = page.getByLabel(label);
+    await expect(picker).toBeVisible();
+    await expect(picker).toHaveValue('demo-person-01');
+    const options = await picker.locator('option').evaluateAll(nodes => nodes.map(node => (node as HTMLOptionElement).value));
+    expect(options).toEqual(['demo-person-01', ...demoEngineers.map(p => p.personId)]);
+  }
+});
+
 for (const boundary of ['actor', 'logout'] as const) {
   test(`旧主体の遅延ルームGET後に${boundary}を越えてメッセージPOSTを送らない`, async ({ page, request }) => {
     if (boundary === 'logout') {
@@ -112,6 +132,39 @@ async function post(page: Page) {
   await page.getByRole('button', { name: /^匿名名で投稿する(?:（ローカル）)?$/ }).click();
   await expect(page.getByLabel('メッセージ', { exact: true })).toBeVisible();
 }
+test('検証資料の題名リンクは自分の相談が一意に決まる場合だけ候補検索を開き、送信しない', async ({ page }) => {
+  const title = '【機械設計】遮光カバーと通風ダクト';
+  await page.route('**/api/config', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(),
+      demoEngineers: [{ personId: 'demo-person-04', label: '機械設計 M01' }] } });
+  });
+  let sent = 0;
+  page.on('request', request => {
+    if (request.url().endsWith('/candidate-search') || request.method() === 'POST' && request.url().endsWith('/invitations')) sent++;
+  });
+  const link = '/#demo-candidates/' + encodeURIComponent(title);
+  await compose(page, title); await post(page);
+  const room = new URL(page.url()).hash;
+  await page.goto(link);
+  await expect(page).toHaveURL(url => url.hash === room + '/candidates');
+  await expect(page.getByRole('button', { name: '匿名の候補を確認' })).toBeVisible();
+  await asGuestForReport();
+  await page.goto(link);
+  await expect(page).toHaveURL(/#rooms$/);
+  await page.getByLabel('ローカル検証の役割').selectOption('demo-person-01');
+  await compose(page, title); await post(page);
+  await page.goto(link);
+  await expect(page).toHaveURL(/#rooms$/);
+  await expect(page.getByText(/対象の相談を特定できません/)).toBeVisible();
+  expect(sent).toBe(0);
+
+  async function asGuestForReport() {
+    await page.getByLabel('ローカル検証の役割').selectOption('demo-person-02');
+    await expect(page.getByRole('heading', { name: 'ホーム', exact: true })).toBeVisible();
+  }
+});
+
 async function invite(page: Page) {
   await page.getByText('匿名で協力を依頼する', { exact: true }).click();
   await page.getByRole('button', { name: '匿名の候補を確認' }).click();

@@ -131,19 +131,27 @@ public sealed class AccessFence(IPrimaryRepository repository,TimeProvider? admi
         StoredRecord held;
         try
         {
-        var current = await repository.ReadAsync(partition, "system-access-fence", ct);
-        if (current?.Value.Text("holder") is { Length: > 0 } blocker) { PipelineDiagnostics.BlockedFence(blocker,current.ETag);acquisition.Failed();throw new DomainException(503,"ACCESS_BUSY"); }
-        var value = current?.Value.Copy() ?? RecordJson.New("accessFence", "system-access-fence", tenant, "system", ["system"], DateTimeOffset.UtcNow);
-        value["holder"] = Guid.NewGuid().ToString("N");
-        value["ownerTrace"]=FenceOwnerTrace.Capture(clock);
-        value["updatedAt"] = DateTimeOffset.UtcNow;
-        try { await repository.CommitAsync(partition, [new(value, current?.ETag)], ct); }
-        catch (StoreConflictException) { acquisition.Failed();throw new DomainException(503, "ACCESS_BUSY"); }
-        held = await repository.ReadAsync(partition, "system-access-fence", ct)
-            ?? throw new DomainException(503, "DEPENDENCY_UNAVAILABLE");
-        PipelineDiagnostics.Fence(held.Value.Text("holder"),held.ETag);
-        Trace("acquired",held,clock.GetElapsedTime(started).TotalMilliseconds,null);
-        acquisition.Dispose();
+            var current = await repository.ReadAsync(partition, "system-access-fence", ct);
+            if (current?.Value.Text("holder") is { Length: > 0 } blocker) { PipelineDiagnostics.BlockedFence(blocker,current.ETag);acquisition.Failed();throw new DomainException(503,"ACCESS_BUSY"); }
+            var value = current?.Value.Copy() ?? RecordJson.New("accessFence", "system-access-fence", tenant, "system", ["system"], DateTimeOffset.UtcNow);
+            var holder = Guid.NewGuid().ToString("N");
+            value["holder"] = holder;
+            value["ownerTrace"]=FenceOwnerTrace.Capture(clock);
+            value["updatedAt"] = DateTimeOffset.UtcNow;
+            // A client disconnect must not interrupt confirmation of a possibly committed acquisition.
+            ct.ThrowIfCancellationRequested();
+            using var confirmation = new CancellationTokenSource(TimeSpan.FromSeconds(10), clock);
+            try { await repository.CommitAsync(partition, [new(value, current?.ETag)], confirmation.Token); }
+            catch (StoreConflictException) { acquisition.Failed();throw new DomainException(503, "ACCESS_BUSY"); }
+            held = await repository.ReadAsync(partition, "system-access-fence", confirmation.Token)
+                ?? throw new DomainException(503, "DEPENDENCY_UNAVAILABLE");
+            if (held.Value.Text("holder") != holder || held.Value.Text("id") != "system-access-fence" ||
+                held.Value.Text("tenantId") != tenant || held.Value.Text("kind") != "accessFence" ||
+                held.ETag is not ['"', _, .., '"'] || held.ETag != held.Value.Text("etag") || held.ETag == current?.ETag)
+                throw new DomainException(503, "DEPENDENCY_UNAVAILABLE");
+            PipelineDiagnostics.Fence(holder,held.ETag);
+            Trace("acquired",held,clock.GetElapsedTime(started).TotalMilliseconds,null);
+            acquisition.Dispose();
         }
         catch(Exception error){acquisition.Failed(error);throw;}
         var release = false;
@@ -151,7 +159,19 @@ public sealed class AccessFence(IPrimaryRepository repository,TimeProvider? admi
         var heldAt=clock.GetTimestamp();
         var previous = Current.Value;
         var lease = new Lease(repository, tenant);
-        try { Current.Value = lease; var result = await action(ct); release = true; return result; }
+        try
+        {
+            Current.Value = lease;
+            // Ownership is confirmed and no callback has begun. Later cancellations stay fail-closed.
+            if (ct.IsCancellationRequested)
+            {
+                release = true;
+                ct.ThrowIfCancellationRequested();
+            }
+            var result = await action(ct);
+            release = true;
+            return result;
+        }
         catch (Exception e) when (KnownRejection(e)) { release = true; throw; }
         catch(OperationCanceledException){cancellation=PipelineDiagnostics.OwnerContext()?.Text("cancellationReason") is{Length:>0} reason?reason:"operation_cancelled";throw;}
         finally

@@ -9,7 +9,7 @@ from cost_config import parameters
 from delivery_core import preserved
 
 PROFILE = {'AiUsage__MaxInputTokens': '10240', 'AiUsage__MaxOutputTokens': '4096',
-           'Foundry__OutputLimit': '4096', 'Jev__OutputLimit': '4096'}
+           'OpenAI__OutputLimit': '4096'}
 
 class ChoiceLimitProfileTests(unittest.TestCase):
     def test_deployment_defaults_match_runtime_without_enabling_ai_or_accounting_changes(self):

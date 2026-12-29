@@ -20,6 +20,40 @@ Invitation candidates are derived from the challenge text through existing retri
 
 Known literal participant IDs/principal IDs/profile display names and obvious email/UUID shapes are rejected in new free-input requests. Existing unsafe text is replaced with a neutral display notice; unsafe published-case content fails closed. This is a bounded defense, not complete text anonymization: unknown names, indirect identification, context, pasted documents and model inventions may still identify someone. Explicit real-name disclosure is a separate consent endpoint; case-publication and analysis consent remain separate.
 
+### 匿名の協力候補とスキルの照合
+
+機械設計と電子技術の架空協力者4人を使った[取込・検索・順位の検証記録](validation-results/20261229-engineering-matching/results.md)を参照。相談者画面の読み取りは、ルームや実名開示の同意状況も含めて、端末の切断後に開始済みの処理を最大1分の期限内に終える。認可と応答の書き出しは同じ権限確認の範囲内に置く。読取や更新の結果自体が不明な場合は自動でロックを解放しない。
+
+相談者本人の操作で次の2経路を使う。候補の取得と参加依頼は別の操作である。通常の人物検索・自然文検索にはこの匿名候補の順位付けを適用しない。
+
+#### AI を使う場合
+
+Live で `candidateSearchModel` が有効なとき、`POST /api/v1/workspace/challenges/{id}/candidate-search` に `{"useOpenAi":true}` を送る。操作がないときに AI 検索は実行しない。ローカルのモデルは `gpt-6-luna`。検索時点で開いている自分のルーム、現在の所属範囲・協力可否・参加状況・原文の有効性を確認する。相談者本人やすでに依頼した人は除く。
+
+1. 本人の実務を含む案件から、出典との照合が済んだ担当作業（`w`）、案件の技術（`t`）、同じ案件に記載された習得スキル（`k`）を取り出す。案件外の自己 PR や記入例、習得だけの記載は使わない。登録語一致での事前絞り込みはしない。入力の長さや根拠件数に応じて分割する。
+2. `invitation-match-v2` が相談のタイトルと本文、案件・根拠の一時番号と抜粋を送信する。氏名欄、内部 ID、原本、会話、役割欄、期間欄は送らない。既知の識別情報を検査するが、自由記述が完全に匿名化される保証はない。
+3. モデルは各案件の `match` に直接・関連・技術欄のいずれかと根拠番号、または該当なしを返す。対応する担当作業を `work`、習得スキルを `learning` に選ぶ。サーバーが種類と番号を検査し、分割した同一案件の根拠を合わせる。推論待ちの間はテナントのロックを保持しない。送信・結果表示・依頼の各段階で権限と出典を再確認する。
+4. [根拠の照合](../src/Dse.Infrastructure/AnonymousWorkspaceService.Evidence.cs) では、担当作業に該当技術の使用が明記されている場合にその記載を優先する。技術欄とその技術に対応する作業が同じ案件にそろえば使用を推定する。技術名だけでは実務を推定しない。
+5. [順位付け](../src/Dse.Domain/InvitationRanking.cs) の `invitation-ranking-v3` では直接一致60点、関連実務45点、使用の推定36点。推定には同じ案件の習得スキルと、同じ技術に対応する別案件での作業に各8点を1回ずつ加える。重複する引用や分割した案件を別案件の裏付けに数えない。
+6. 該当作業の役割は主導20点、担当14点、補助7点、不明0点。重複を除いた案件参加月数に対し、1・3・6・12・24か月以上の各段階で4・8・12・16・20点を加える。技術欄だけなら20点に期間点の4分の1を加え、役割点は付けない。該当なしは除く。
+7. 同一人物は直接の一致を優先する。それ以外は一致区分ごと、推定の場合はさらに同じ技術ごとに集計し、最も得点の高い組を使う。別の組から役割や期間を流用しない。得点の高い順に最大10人を返す。同点なら関連性、役割、月数、最後に内部 ID で順序を固定する。相談ごとに計算し、点数を返したり恒久的な人物評価として保存したりしない。[配点と逆転例](diagrams/anonymous-matching.html#ranking) を参照。
+
+v3 では、訂正のない Excel 案件の役割が空欄のとき、[同一案件の検証済みセル](../src/Dse.Infrastructure/WorkbookBatches.cs) を使う。「チーム構成」の直上にある役割が同一シート・同一列で一意に定まる場合に限り、設計担当や評価補助などを読み取る。非表示のセルや数式、チームの構成人数、他の案件の記載からは推定しない。設計リーダーが測定に参加した場合も、測定の主導は作業記述で確認する。役割欄はサーバー内で計算に使い、モデルに渡す作業文に追加しない。
+
+応答は `items` と `mode` を持つ。新規送信は `openai`、直近の判定の再利用は `cached`、両者の併用は `mixed`、送信対象がなければ `noSources`。同じ権限・版・入力に対する再利用は最長5分。失敗時は順位の一部や登録語検索の結果を AI の結果として返さない。実行は `aiRun`、10分間だけ有効な依頼用識別子と対象の対応は `catalog` の `idempotency` に保存する。
+
+端末が検索中に切断された場合、送信済みの1回は提供元の期限内に受信・精算し、未送信の分割を中止する。次に利用者が明示的に検索すると、再度権限と版を検査し、有効な分割結果だけを再利用できる。通信結果が不明な場合は[復旧手順](ai-adapters.md#会計を使用しない通常運用)に従う。
+
+実行枠が使用中・終了確認待ちで照合を進められないとき、HTTP 503 と `CANDIDATE_AI_BUSY` を返す。他の利用者の情報は返さず、UI は登録語検索を案内する。AI への再送や登録語検索への切り替えは自動では行わない。
+
+各候補には `matchingRoutes` の `semanticPractice`、`inferredPractice`、`technologyList` のいずれか、`match` の関連性・役割・期間帯・任意の作業区分と相談中の語を返す。`match.relevance` が `inferred` の場合、`support` に `projectWork` と、該当する `acquiredSkill`・`multipleProjects` を含める。`confidence` は技術と作業だけで `moderate`、追加の裏付けが1種類以上あれば `high`。確率や熟練度を示す値ではない。自由なモデル出力や根拠の原文を返さない。[ダミーデータでの確認結果](validation-results/20261228-anonymous-matching/multi-evidence.md) を参照。
+
+#### 登録語を使う場合
+
+`GET /api/v1/workspace/challenges/{id}/candidates` は外部送信しない。相談のタイトルと本文から、既存の検索語に加えて英数字の技術名やカタカナ語を取り出す。全角と半角、大文字と小文字をそろえ、識別子の境界で照合する。たとえば「Blazorの使い方」は「Blazor WebAssembly」に一致し、「MyBlazor」には一致しない。
+
+`matchingRoutes` の `specificSkills` は実務経験の記載への一致を示す。`technologyList` は、検索できる実務経験を含む同じ案件で、原文と照合済みの要素技術欄に一致したことを示す。要素技術の記載だけではその技術を本人が実務で使ったと判定しない。学習、資格、記入例だけではこの経路の候補に含めない。通常の人物検索にはこの経路を追加しない。複数の案件に一致しても候補は一人にまとめる。参加依頼は相談者が候補を選んでから送信する。
+
 ## Knowledge adapter
 
 All draft/read/edit/review/consent/approve/withdraw/outcome/feedback/recovery actions go through the existing authoritative KnowledgeService. Participant/evaluator/consent keys are room aliases; self is labeled `あなた`. Scope references (`aws-`) and evidence references (`awe-`) are room-local random tokens resolved back to existing IDs only after current membership and allowed-source checks. Other-room tokens or raw IDs are rejected. Nested section objects allow only field/text/basis/evidenceIds. Numeric metadata validation remains strict. Editing increments the source version and resets publication/analysis consents through the existing service, while changed/withdrawn catalog sources fail SourceGuard validation.

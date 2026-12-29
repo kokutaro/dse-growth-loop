@@ -28,7 +28,7 @@ public partial class AiTests
             Assert.Contains("endState",body["response_format"]!["json_schema"]!["schema"]!["properties"]!["sections"]!["items"]!["required"]!.Deserialize<string[]>()!);
             var section=new JsonObject{["kind"]="project",["evidenceIds"]=new JsonArray("c0"),["startEvidenceId"]="c0",["endEvidenceId"]=null,["precision"]="month"};
             if(!omitState)section["endState"]="unknown";
-            return Response(Foundry(new JsonObject{["sections"]=new JsonArray(section)}.ToJsonString()));
+            return Response(OpenAiReply(new JsonObject{["sections"]=new JsonArray(section)}.ToJsonString()));
         });
         using var service=Service(Config(),store,handler);
         var answer=await service.StructureWorkbookAsync(Context() with{Evidence=unit.EvidenceRefs,PromptVersion=WorkbookRules.Version},default);

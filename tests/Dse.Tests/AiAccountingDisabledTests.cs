@@ -86,7 +86,7 @@ public partial class AiTests
     [Fact]
     public async Task Disabled_accounting_crosses_weeks_without_reading_or_writing_cost_or_call_ledgers()
     {
-        var c = AccountingOff(); var limits = AiLimits.Read(c); var model = AiModel.Read(c,"Jev",limits.OutputTokens);
+        var c = AccountingOff(); var limits = AiLimits.Read(c); var model = AiModel.Read(c,limits.OutputTokens);
         var memory = new MemoryRecordStore(); var store = new AccountingProbe(memory); var clock = new Clock(); var ledger = new AiLedger(store,clock);
         var p = RecordPartition.Catalog("demo");
         var gate = RecordJson.New("aiUsageGate","system-ai-gate","demo","system",["system"],clock.Now);
@@ -109,7 +109,7 @@ public partial class AiTests
     public async Task Disabled_accounting_shares_admission_with_legacy_mode_and_keeps_provider_ceiling_stop()
     {
         var store=new MemoryRecordStore();var ledger=new AiLedger(store,TimeProvider.System);
-        var enabled=AiLimits.Read(Config());var disabled=AiLimits.Read(AccountingOff());var model=AiModel.Read(Config(),"Jev",1000);
+        var enabled=AiLimits.Read(Config());var disabled=AiLimits.Read(AccountingOff());var model=AiModel.Read(Config(),1000);
         var old=await ledger.ReserveAsync("demo","legacy-pending",model,enabled,100,100,default);
         Assert.Equal(AiFailure.Busy,(await Assert.ThrowsAsync<AiException>(()=>ledger.ReserveAsync("demo","new-pending",model,disabled,100,100,default))).Failure);
         await ledger.SettleAsync(old,new(90,90,false),model,enabled,default);
@@ -121,7 +121,7 @@ public partial class AiTests
     [Theory] [InlineData(true)] [InlineData(false)]
     public async Task Disabled_accounting_keeps_per_request_input_and_output_bounds(bool input)
     {
-        var c=AccountingOff();var limits=AiLimits.Read(c);var model=AiModel.Read(c,"Jev",1000);var ledger=new AiLedger(new MemoryRecordStore(),TimeProvider.System);
+        var c=AccountingOff();var limits=AiLimits.Read(c);var model=AiModel.Read(c,1000);var ledger=new AiLedger(new MemoryRecordStore(),TimeProvider.System);
         Assert.Equal(AiFailure.InputLimit,(await Assert.ThrowsAsync<AiException>(()=>ledger.ReserveAsync("demo","invalid-input",model,limits,input?limits.InputTokens+1:1,input?1:limits.OutputTokens+1,default))).Failure);
     }
     [Theory] [InlineData("AiUsage:Stopped","true")] [InlineData("AiUsage:LiveOptIn","false")]

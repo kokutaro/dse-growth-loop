@@ -8,6 +8,12 @@ namespace Dse.Infrastructure;
 
 public static class DemoRecords
 {
+    internal static void InitializePerson(JsonObject primary, string name)
+    {
+        primary["displayName"] = name; primary["departmentId"] = "demo-department";
+        primary["available"] = true; primary["experienceIds"] = new JsonArray();
+        primary["confirmationState"] = "ai_unconfirmed"; primary["correctionState"] = "none";
+    }
     public static IEnumerable<JsonObject> Create(string tenant)
     {
         var now = DateTimeOffset.Parse("2026-09-23T00:00:00Z");
@@ -21,9 +27,7 @@ public static class DemoRecords
             primary["accessVersion"] = 1;
             if (unit.EntityType == "person")
             {
-                primary["displayName"] = unit.Title; primary["departmentId"] = "demo-department";
-                primary["available"] = true; primary["experienceIds"] = new JsonArray();
-                primary["confirmationState"] = "ai_unconfirmed"; primary["correctionState"] = "none";
+                InitializePerson(primary, unit.Title);
             }
             else
             {

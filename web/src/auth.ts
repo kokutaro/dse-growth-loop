@@ -7,6 +7,9 @@ export type AppConfig = {
   tenantId: string;
   clientId: string;
   scope: string;
+  openAiLive?: boolean;
+  demoEngineers?: { personId: string; label: string }[];
+  demoEngineersOnly?: boolean;
   dictionaryFixture?:boolean;
 };
 let instance: PublicClientApplication | undefined;

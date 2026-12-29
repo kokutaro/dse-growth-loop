@@ -3,12 +3,12 @@
   "info": {
     "title": "DSE manual business analysis runtime API",
     "version": "business-analysis-v1",
-    "description": "現行実装契約。member+analyst、tenant/scopeと本人run認可。公開・全参加者の分析同意の最新版だけ使用。集計はコードで独立課題/sessionを重複排除し未知値null。閾値はdemo設定で市場検証/売上/ROIの判定ではない。Demo/Mock fixtureとAzure/Liveの実装経路は別版。Liveは明示opt-in/停止解除/承認価格・FX/共有AiLedger上限が必要で、このローカル実装作業で実AIの有料送信は行っていない。"
+    "description": "現行実装契約。member+analyst、tenant/scopeと本人run認可。公開・全参加者の分析同意の最新版だけ使用。集計はコードで独立課題/sessionを重複排除し未知値null。閾値はdemo設定で市場検証/売上/ROIの判定ではない。Demo/Mockはローカルの固定応答。Demo/LiveとAzure/LiveはOpenAI APIを利用し、明示的な有効化と停止解除が必要。Ledgerでは承認価格・FXと共有上限も検査する。"
   },
   "paths": {
     "/api/v1/business-analysis": {
       "post": {
-        "summary": "許可公開原本だけを手動分析（Demo fixture / 明示有効化されたAzure Live）",
+        "summary": "許可公開原本だけを手動分析（Demoの固定応答またはOpenAI API）",
         "security": [
           {
             "bearerAuth": []
@@ -75,10 +75,10 @@
             }
           },
           "422": {
-            "description": "ANALYSIS_CONFIGURATION_INVALID / ANALYSIS_SCAN_LIMIT / ANALYSIS_INPUT_LIMIT / ANALYSIS_METADATA_INVALID。最大原本数/bytes/token/scan/timeの有限上限。 ANALYSIS_LIVE_CONFIGURATION_INVALID: 正のtoken/JPY/call上限、適用model、承認price/fx版の欠落/不正。"
+            "description": "ANALYSIS_CONFIGURATION_INVALID / ANALYSIS_SCAN_LIMIT / ANALYSIS_INPUT_LIMIT / ANALYSIS_METADATA_INVALID。最大原本数/bytes/token/scan/timeの有限上限。 ANALYSIS_LIVE_CONFIGURATION_INVALID: OpenAI APIキー・モデル設定、Demoの永続保存先、Ledgerの上限・単価・為替設定の不備。"
           },
           "501": {
-            "description": "ANALYSIS_LIVE_NOT_ENABLED: Demo/Mock以外はData:Mode=Azure、Ai:Mode=Live、BusinessAnalysis:Enabled=trueが必要。経路実装と実環境評価完了を区別する。"
+            "description": "ANALYSIS_LIVE_NOT_ENABLED: Demo/Mock以外ではData:ModeにDemoまたはAzureを指定し、Ai:Mode=Live、BusinessAnalysis:Enabled=trueが必要。"
           }
         },
         "requestBody": {
@@ -91,7 +91,7 @@
             }
           }
         },
-        "description": "actor tenantとAuth:TenantId一致。runtime config版と入力/config/model/prompt/limits hashを固定。許可公開原本を共有AccessFence内で送信直前/終了後にも再認可し、AiLedgerで上界予約/実usage精算。groupごと送信は最大1回・自動retry0。timeoutで終了不確実ならslotをblockedに保ち未確定予約を返金しない。新run/別analystも迂回不可。正常保存runの再送は推論せず再取得。scheduleは明示有効化しない。"
+        "description": "Liveの実行者はDemoでdemo、AzureでAuth:TenantIdと同じテナントに限定。runtime config版と入力/config/model/prompt/limits hashを固定。許可公開原本を共有AccessFence内で送信直前/終了後にも再認可し、AiLedgerで上界予約/実usage精算。groupごと送信は最大1回・自動retry0。timeoutで終了不確実ならslotをblockedに保ち未確定予約を返金しない。新run/別analystも迂回不可。正常保存runの再送は推論せず再取得。scheduleは明示有効化しない。"
       }
     },
     "/api/v1/business-analysis/{runId}": {
@@ -450,7 +450,7 @@
               "business-analysis-demo-v1",
               "business-analysis-live-v1"
             ],
-            "description": "Demo+Mockはdemo-v1、それ以外の明示有効Azure+Liveはlive-v1。現在runtimeと異なる版は400。"
+            "description": "Demo+Mockはdemo-v1、Demo+LiveとAzure+Liveはlive-v1。現在runtimeと異なる版は400。"
           }
         },
         "additionalProperties": false
@@ -554,7 +554,7 @@
           },
           "configurationHash": {
             "type": "string",
-            "description": "Demoはfixture-v1、Liveはmodel/prompt/limits/config版hash。"
+            "description": "Demo+Mockはfixture-v1、Liveはmodel/prompt/limits/config版hash。"
           },
           "exclusions": {
             "type": "array",
@@ -614,7 +614,7 @@
               "business-analysis-demo-v1",
               "business-analysis-live-v1"
             ],
-            "description": "Demo+Mockはdemo-v1、それ以外の明示有効Azure+Liveはlive-v1。現在runtimeと異なる版は400。"
+            "description": "Demo+Mockはdemo-v1、Demo+LiveとAzure+Liveはlive-v1。現在runtimeと異なる版は400。"
           },
           "recoveryReceiptId": {
             "type": "string"

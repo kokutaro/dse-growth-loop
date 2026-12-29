@@ -42,19 +42,32 @@ class IndependentDraftTests(unittest.TestCase):
             approval = json.loads((directory/'execution-approval.json').read_text())
             self.assertEqual(plan['approvalReference'], approval['approvalReference'])
             self.assertEqual(approval['independentAiBudgetJpy'], 300)
+            self.assertEqual(approval, json.loads((directory/'approved/approval.json').read_text()))
+            self.assertNotIn('aiModelId', approval)
         else:
             self.assertEqual(plan['status'], 'pending-human-label-and-budget-approval')
         self.assertGreaterEqual(plan['modelCallsSoFar'], 0)
         self.assertLessEqual(plan['modelCallsSoFar'], plan['budget']['maximumBillableCalls'])
         if not plan['executionEnabled']: self.assertEqual(plan['modelCallsSoFar'], 0)
         amendment_path = generator.ROOT/'docs/validation-results/20261004-issue-30-regression/source-amendment.json'
-        amendment = json.loads(amendment_path.read_text()) if amendment_path.exists() else {'changes': {}}
+        amendment = json.loads(amendment_path.read_text())
+        transition = json.loads((directory.parent/'openai-source-transition.json').read_text())
+        self.assertFalse(transition['executionEnabled'])
+        self.assertEqual(transition['changes'].keys(), amendment['changes'].keys())
+        self.assertTrue(amendment['changes'].keys() <= plan['sha256'].keys())
         for path, sha in plan['sha256'].items():
             if path in amendment['changes']:
                 change = amendment['changes'][path]
                 self.assertEqual(change['baselineSha256'], sha)
-                self.assertEqual(hashlib.sha256((generator.ROOT/change['baselineSnapshot']).read_bytes()).hexdigest(), sha)
-                sha = change['currentSha256']
+                snapshot = (generator.ROOT/change['baselineSnapshot']).read_bytes()
+                self.assertEqual(hashlib.sha256(snapshot).hexdigest(), sha)
+                # Reconstruct the frozen regression source without requiring a full Git checkout.
+                migration = transition['changes'][path]
+                for before, after in migration['regressionEdits']:
+                    self.assertEqual(snapshot.count(before.encode()), 1)
+                    snapshot = snapshot.replace(before.encode(), after.encode())
+                self.assertEqual(hashlib.sha256(snapshot).hexdigest(), change['currentSha256'])
+                sha = migration['openAiSha256']
             self.assertEqual(hashlib.sha256((generator.ROOT/path).read_bytes()).hexdigest(), sha)
         budget = plan['budget']
         self.assertEqual(sum(s.get('requests', 0) for s in plan['stages']), budget['searchRequests'])

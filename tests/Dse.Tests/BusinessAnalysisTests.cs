@@ -399,10 +399,11 @@ public sealed class BusinessAnalysisTests
             if (Variation is "rejected400" or "rejected404") throw new AiException(AiFailure.Unavailable) { ProviderRejected = true };
             var input = JsonNode.Parse(body["messages"]![1]!["content"]!.GetValue<string>())!.AsObject();
             var ids = input["sources"]!.AsArray().Select(x => x!["id"]!.GetValue<string>()).ToArray();
-            var h = new JsonObject { ["audience"] = "公開要約の対象者", ["problem"] = "共通課題の仮説", ["existingWorkaround"] = "現行対応", ["valueHypothesis"] = "検証前の価値仮説", ["counterEvidence"] = "共通でない可能性", ["nextCustomerCheck"] = "本人に確認", ["evidenceIds"] = RecordJson.Array(ids) };
+            var h = new JsonObject { ["audience"] = "公開要約の対象者", ["problem"] = "共通課題の仮説", ["valueHypothesis"] = "検証前の価値仮説", ["counterEvidence"] = "共通でない可能性", ["nextCustomerCheck"] = "本人に確認", ["evidenceIds"] = RecordJson.Array(ids) };
             var output = new JsonObject { ["commonProblemConfirmed"] = true, ["hypothesis"] = h };
             if (Variation == "unrelated") { output["commonProblemConfirmed"] = false; output["hypothesis"] = null; }
             if (Variation == "invented") h["evidenceIds"] = RecordJson.Array(["invented"]);
+            if (Variation == "invented-workaround") h["existingWorkaround"] = "口頭で補足した。";
             if (Variation == "extra") h["demand"] = 999;
             if (Variation == "wrongtype") h["problem"] = 123;
             if (Variation == "identity") h["problem"] = Analyst.PersonId;
@@ -422,21 +423,82 @@ public sealed class BusinessAnalysisTests
     {
         public void Dispose() { if (Directory.Exists(Path)) Directory.Delete(Path, true); }
     }
+    private static IConfigurationRoot LiveConfiguration() =>
+        new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Ai:Mode"] = "Live", ["BusinessAnalysis:Enabled"] = "true", ["OPENAI_API_KEY"] = "test-only",
+            ["AiUsage:Stopped"] = "false", ["AiUsage:LiveOptIn"] = "true", ["AiUsage:DailyTokenLimit"] = "300000",
+            ["AiUsage:DailyCallLimit"] = "10", ["AiUsage:DailyEstimatedJpyLimit"] = "100", ["AiUsage:UsdToJpy"] = "150",
+            ["AiUsage:PriceVersion"] = "fake-test-price", ["AiUsage:FxVersion"] = "fake-test-fx", ["AiUsage:MaxInputTokens"] = "16000",
+            ["AiUsage:MaxOutputTokens"] = "1000", ["AiUsage:MaxAttempts"] = "3",
+            ["OpenAI:ModelId"] = "gpt-test-2026-03-17", ["OpenAI:InputUsdPerMillion"] = "1",
+            ["OpenAI:OutputUsdPerMillion"] = "2", ["OpenAI:OutputLimit"] = "1000"
+        }).Build();
+
+    [Fact]
+    public async Task Demo_live_seeds_local_fixtures_without_sending_until_manual_analysis_and_uses_openai_only()
+    {
+        var config = LiveConfiguration();
+        config["Data:Mode"] = "Demo";
+        config["BusinessAnalysis:DemoFixtures"] = "true";
+        Assert.Equal("ANALYSIS_LIVE_CONFIGURATION_INVALID", Assert.Throws<DomainException>(() => BusinessAnalysisLiveRuntime.ValidateForStart(config)).Code);
+        var directory = Directory.CreateTempSubdirectory("dse-local-analysis-");
+        try
+        {
+            config["Data:LocalPath"] = directory.FullName;
+            var wire = new WireFake();
+            using var services = new ServiceCollection().AddSingleton<IConfiguration>(config)
+                .AddCatalog(config, development: true).AddIngestion(config).AddSingleton<IAiTransport>(wire).BuildServiceProvider();
+            var service = services.GetRequiredService<BusinessAnalysisService>();
+            Assert.Equal(0, wire.Calls);
+            var request = LiveRequest();
+            var result = await service.StartAsync(Analyst, request, request.RunId, default);
+            Assert.Equal("completed", result.Text("status"));
+            Assert.Equal("live", result.Text("processingMode"));
+            Assert.Equal(3, result.Number("sourceCount"));
+            Assert.Equal(1, wire.Calls);
+            var sent = Assert.IsType<JsonObject>(wire.Sent);
+            Assert.Equal(config["OpenAI:ModelId"], sent.Text("model"));
+            Assert.False(sent["store"]!.GetValue<bool>());
+            Assert.True(sent["response_format"]!["json_schema"]!["strict"]!.GetValue<bool>());
+            Assert.DoesNotContain("existingWorkaround", sent["response_format"]!.ToJsonString());
+            Assert.Equal("参加者の申告（実施状況は要確認）\n「架空の担当者が共同確認を実施。手順の再利用条件は要確認。」",
+                result["groups"]![0]!["hypothesis"]!["existingWorkaround"]!.GetValue<string>());
+            Assert.DoesNotContain("test-only", sent.ToJsonString());
+            config["AiUsage:Stopped"] = "true";
+            Assert.Equal("completed", (await service.GetAsync(Analyst, request.RunId, default)).Text("status"));
+            var next = LiveRequest();
+            Assert.Equal("AI_BUDGET_STOPPED", (await Assert.ThrowsAsync<DomainException>(() => service.StartAsync(Analyst, next, next.RunId, default))).Code);
+            Assert.Equal(1, wire.Calls);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void Reported_attempts_preserve_proposals_and_negation_and_exclude_inferences_and_missing_evidence()
+    {
+        var proposed = new SummarySection("attempts", "口頭連絡を提案した。\nまだ実施していない。", "participant_report", ["ev1"]);
+        SummarySection[] unconfirmed = [
+            proposed with { Field = "assumptions", Text = "別の項目" },
+            proposed with { Basis = "unknown", Text = "不明" },
+            proposed with { Basis = "inference", Text = "推測" },
+            proposed with { EvidenceIds = [], Text = "根拠なし" }
+        ];
+        Assert.StartsWith("未確認", BusinessAnalysisLiveDrafter.ReportedAttempts(unconfirmed));
+        var text = BusinessAnalysisLiveDrafter.ReportedAttempts([.. unconfirmed, proposed, proposed, proposed with { Text = "共同で確認した。" }]);
+        Assert.Equal("参加者の申告（実施状況は要確認）\n「口頭連絡を提案した。\nまだ実施していない。」\n「共同で確認した。」", text);
+        var oversized = BusinessAnalysisLiveDrafter.ReportedAttempts([proposed with { Text = new string('あ', 1490) + "実施していない。" }]);
+        Assert.Contains("各公開要約", oversized);
+        Assert.DoesNotContain("あ", oversized);
+    }
+
     private static async Task<LiveSetup> CreateLive(string variation = "success", bool recoveryOperator = false, bool observingAnalyst = false)
     {
         var path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dse-analysis-fake-" + Guid.NewGuid().ToString("N"));
         IRecordStore store = new OperationMeasuredRecordStore(new LocalRecordStore(new LocalIngestionFiles(path))); var repo = new PrimaryRepository(store);
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["Data:Mode"] = "Azure", ["Ai:Mode"] = "Live", ["Auth:TenantId"] = LiveTenant, ["BusinessAnalysis:Enabled"] = "true",
-            ["AiUsage:Stopped"] = "false", ["AiUsage:LiveOptIn"] = "true", ["AiUsage:DailyTokenLimit"] = "300000",
-            ["AiUsage:DailyCallLimit"] = "10", ["AiUsage:DailyEstimatedJpyLimit"] = "100", ["AiUsage:UsdToJpy"] = "150",
-            ["AiUsage:PriceVersion"] = "fake-test-price", ["AiUsage:FxVersion"] = "fake-test-fx", ["AiUsage:MaxInputTokens"] = "16000",
-            ["AiUsage:MaxOutputTokens"] = "1000", ["AiUsage:MaxAttempts"] = "3", ["Foundry:Endpoint"] = "https://dummy.openai.azure.com/",
-            ["Foundry:Deployment"] = "dummy", ["Foundry:ModelId"] = "dummy-business-model-v1", ["Foundry:ModelVersion"] = "v1",
-            ["Foundry:Region"] = "test", ["Foundry:Sku"] = "GlobalStandard", ["Foundry:InputUsdPerMillion"] = "1",
-            ["Foundry:OutputUsdPerMillion"] = "2", ["Foundry:OutputLimit"] = "1000"
-        }).Build();
+        var config = LiveConfiguration();
+        config["Data:Mode"] = "Azure";
+        config["Auth:TenantId"] = LiveTenant;
         for (var i=0;i<2;i++)
         {
             var suffix = $"{i+1:D2}"; config[$"Auth:Bindings:{i}:TenantId"] = LiveTenant;
@@ -503,7 +565,7 @@ public sealed class BusinessAnalysisTests
     {
         using var s=await CreateLive();s.Config["AiUsage:MaxAttempts"]="1";var request=LiveRequest();var first=await StartLive(s,request);
         var partition=RecordPartition.Catalog(LiveTenant);var saved=(await s.Store.ReadAsync(partition,BusinessAnalysisService.StorageId(LiveAnalyst.PrincipalId,request.RunId),default))!;
-        var l=AiLimits.Read(s.Config);var model=AiModel.Read(s.Config,"Foundry",l.OutputTokens);
+        var l=AiLimits.Read(s.Config);var model=AiModel.Read(s.Config,l.OutputTokens);
         // Explicit pre-upgrade shape: no AccountingEnabled property existed.
         var limits=new {l.Stopped,l.LiveOptIn,l.DailyTokens,l.DailyCalls,l.DailyJpy,l.UsdToJpy,l.PriceVersion,l.FxVersion,l.InputTokens,l.OutputTokens,l.Concurrency,l.Attempts,l.TimeoutSeconds,l.Weekly,l.WeeklyCalls,l.WeeklyTotalJpy,l.InfrastructureReserveJpy,l.ExternalAiReserveJpy};
         string Hash(string value)=>Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(value)));
@@ -585,7 +647,7 @@ public sealed class BusinessAnalysisTests
         var restartedStore = new LocalRecordStore(new LocalIngestionFiles(s.Path)); var restartedRepo = new PrimaryRepository(restartedStore);
         var service = new BusinessAnalysisService(restartedRepo, restartedStore, new(restartedRepo), new BusinessAnalysisDrafter(s.Config, new(s.Config, restartedRepo, new(restartedStore, TimeProvider.System), s.Wire, TimeProvider.System)), s.Config, TimeProvider.System);
         var replay = await service.StartAsync(LiveAnalyst, request, request.RunId, default); Assert.Equal(result.Text("inputHash"), replay.Text("inputHash")); Assert.Equal(1, s.Wire.Calls);
-        s.Config["Foundry:InputUsdPerMillion"] = "3";
+        s.Config["OpenAI:InputUsdPerMillion"] = "3";
         Assert.Equal("IDEMPOTENCY_CONFLICT", (await Assert.ThrowsAsync<DomainException>(() => StartLive(s, request))).Code); Assert.Equal(1, s.Wire.Calls);
         s.Config["AiUsage:Stopped"] = "true";
         Assert.Equal("AI_BUDGET_STOPPED", (await Assert.ThrowsAsync<DomainException>(() => StartLive(s, LiveRequest()))).Code); Assert.Equal(1, s.Wire.Calls);
@@ -600,8 +662,10 @@ public sealed class BusinessAnalysisTests
     [InlineData("AiUsage:LiveOptIn", "false", "AI_BUDGET_STOPPED")]
     [InlineData("AiUsage:PriceVersion", "unapproved", "ANALYSIS_LIVE_CONFIGURATION_INVALID")]
     [InlineData("AiUsage:FxVersion", "unapproved", "ANALYSIS_LIVE_CONFIGURATION_INVALID")]
-    [InlineData("Foundry:ModelVersion", "latest", "ANALYSIS_LIVE_CONFIGURATION_INVALID")]
-    [InlineData("Foundry:Endpoint", "http://dummy.openai.azure.com", "ANALYSIS_LIVE_CONFIGURATION_INVALID")]
+    [InlineData("OpenAI:ModelId", "latest", "ANALYSIS_LIVE_CONFIGURATION_INVALID")]
+    [InlineData("OpenAI:OutputLimit", "500", "ANALYSIS_LIVE_CONFIGURATION_INVALID")]
+    [InlineData("OpenAI:Endpoint", "https://dummy.example.invalid/", "ANALYSIS_LIVE_CONFIGURATION_INVALID")]
+    [InlineData("OPENAI_API_KEY", "", "ANALYSIS_LIVE_CONFIGURATION_INVALID")]
     [InlineData("AiUsage:UsdToJpy", "0", "ANALYSIS_LIVE_CONFIGURATION_INVALID")]
     public async Task Live_optin_stop_and_contract_validation_happen_before_storage_or_transport(string key, string value, string code)
     {
@@ -611,7 +675,7 @@ public sealed class BusinessAnalysisTests
         Assert.Null(await s.Store.ReadAsync(RecordPartition.Catalog(LiveTenant), "system-access-fence", default));
     }
     [Theory]
-    [InlineData("invented")][InlineData("extra")][InlineData("wrongtype")][InlineData("financial")]
+    [InlineData("invented")][InlineData("invented-workaround")][InlineData("extra")][InlineData("wrongtype")][InlineData("financial")]
     [InlineData("truncated")][InlineData("invalidjson")][InlineData("refusal")]
     [InlineData("identity")][InlineData("inventedidentity")][InlineData("email")]
     [InlineData("missingusage")][InlineData("estimatedusage")][InlineData("negativeusage")][InlineData("excessusage")]

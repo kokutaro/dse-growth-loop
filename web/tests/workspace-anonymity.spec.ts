@@ -13,6 +13,42 @@ async function read(request: APIRequestContext, url: string, options: Parameters
 
 const owner = { 'X-Demo-Person': 'demo-person-01' };
 
+test('匿名の協力候補では要素技術の記載と実務経験の記載を区別し、確認だけで依頼を送らない', async ({ page }) => {
+  let lookups = 0;
+  const invites: unknown[] = [];
+  const items = [['technologyList'], ['specificSkills'], ['technologyList', 'specificSkills']].map((matchingRoutes, i) => ({
+    token: 'awt-' + String(i + 1).repeat(32), aliasLabel: '協力候補' + (i + 1), matchingRoutes,
+  }));
+  await page.route('**/api/v1/workspace/challenges/*/candidates', route => {
+    lookups++;
+    return route.fulfill({ json: { items, continuationToken: null } });
+  });
+  await page.route('**/api/v1/workspace/rooms/*/invitations', route => {
+    invites.push(route.request().postDataJSON());
+    return route.fulfill({ status: 201, json: {} });
+  });
+  await page.goto('/');
+  await page.getByRole('link', { name: '課題・相談を投稿する', exact: true }).click();
+  await page.getByLabel('課題のタイトル').fill('Blazorの使い方について');
+  await page.getByLabel('困っていること・相談したいこと').fill('新しい案件での始め方を教えてください。');
+  await page.getByRole('button', { name: '匿名名で投稿する（ローカル）' }).click();
+  await page.getByText('匿名で協力を依頼する', { exact: true }).click();
+  expect(lookups).toBe(0);
+  await page.getByRole('button', { name: '匿名の候補を確認' }).click();
+  const rows = page.getByRole('article').filter({ has: page.getByRole('heading', { name: /^協力候補/ }) });
+  await expect(rows.locator('p')).toHaveText([
+    '要素技術の記載が一致（実務経験は未確認）',
+    '実務経験の記載が一致',
+    '実務経験の記載・要素技術の記載が一致',
+  ]);
+  expect(lookups).toBe(1);
+  expect(invites).toEqual([]);
+  expect((await rows.allTextContents()).join('\n')).not.toMatch(/awt-|demo-person-|technologyList|specificSkills/);
+  await page.getByRole('button', { name: '協力候補1に参加依頼' }).click();
+  await expect(page.getByText('協力候補1に参加を依頼しました。')).toBeVisible();
+  expect(invites).toEqual([{ candidateToken: items[0].token }]);
+});
+
 test('社員ワークスペースのリクエストと応答は匿名専用契約に収まり、内部識別情報を返さない', async ({ page, request }) => {
   const profiles = await Promise.all(['demo-person-01', 'demo-person-02'].map(async person => (await read(request, `/api/v1/people/${person}`, { headers: { 'X-Demo-Person': person } })).json()));
   const protectedNames = profiles.map(p => p.displayName).filter(Boolean);

@@ -172,6 +172,26 @@ public class ApiTests
         Assert.Contains("Demo", config);
         Assert.DoesNotContain("Cosmos", config);
     }
+
+    [Theory]
+    [InlineData("Live", "false", "true", true)]
+    [InlineData("Live", "true", "true", false)]
+    [InlineData("Live", "false", "false", false)]
+    [InlineData("Mock", "false", "true", false)]
+    public async Task Public_config_warns_for_live_calls_without_exposing_key_or_requiring_valid_budgets(
+        string mode, string stopped, string optIn, bool expected)
+    {
+        using var factory = Factory(true).WithWebHostBuilder(b => b
+            .UseSetting("Ai:Mode", mode).UseSetting("AiUsage:Stopped", stopped)
+            .UseSetting("AiUsage:LiveOptIn", optIn).UseSetting("AiUsage:DailyTokenLimit", "malformed")
+            .UseSetting("OPENAI_API_KEY", "fake-server-secret"));
+        using var client = factory.CreateClient();
+        var config = await client.GetStringAsync("/api/config");
+        Assert.DoesNotContain("fake-server-secret", config);
+        Assert.DoesNotContain("OPENAI_API_KEY", config);
+        Assert.Equal(expected, System.Text.Json.Nodes.JsonNode.Parse(config)!["openAiLive"]!.GetValue<bool>());
+    }
+
     [Fact]
     public async Task Disabled_binding_cannot_use_an_otherwise_valid_JWT()
     {

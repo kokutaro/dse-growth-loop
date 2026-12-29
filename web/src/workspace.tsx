@@ -2,10 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import {
   BookOpen, CircleCheck, ClipboardList, FilePenLine, FlaskConical,
   House, LogOut, Mail, MessagesSquare, RefreshCw, Search, Send, ShieldCheck, Trash2,
-  UserRound, UserRoundPlus, UserRoundSearch, X,
+  UserRound, UserRoundPlus, UserRoundSearch, Upload, X,
 } from 'lucide-react';
 import { CaseCard, Empty, Go, Head, Home, Invitations, Pill, Privacy, Rooms, Tasks, type Activity, type Draft } from './workspace-pages';
 import { initializeAuth, endAuth, type AppConfig } from './auth';
+import { DemoPersonOptions } from './demo-person-options';
+import type { AnonymousMatch, CandidateResults } from './workspace-api';
 import {apiFetch as fetch,workflowHref,workflowStorageKey} from './workflow-context';
 import { IdentityDisclosure } from './identity-disclosure';
 import { Profiles } from './profiles';
@@ -69,7 +71,7 @@ export function WorkspaceApp() {
       <a href="#home" className="brand"><img alt="" src="/loop.svg" width="40" height="40" />DSE Growth Loop</a>
       <div className="header-right">
         {config?.mode === 'Demo' && <span className="preview-label">
-          <FlaskConical size={15} aria-hidden="true" /><span>ローカル・ダミーデータ</span><span>デモ</span>
+          <FlaskConical size={15} aria-hidden="true" /><span>{config.openAiLive ? 'ダミーデータ・OpenAI API（有料）' : 'ローカル・ダミーデータ'}</span><span>{config.openAiLive ? 'OpenAI（有料）' : 'デモ'}</span>
         </span>}
         {config?.mode === 'Azure' && !ended && <button className="logout" onClick={() => void logout()} aria-label="ログアウト" title="ログアウト">
           <LogOut size={19} aria-hidden="true" /><span>ログアウト</span>
@@ -94,6 +96,7 @@ function Workspace({ config }: { config: AppConfig }) {
   const [route, setRoute] = useState(location.hash.slice(1) || 'home');
   const [person, setPerson] = useState('demo-person-01');
   const [activities, setActivities] = useState<Activity[]>([]);
+  const [candidateModel, setCandidateModel] = useState<string>();
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [cases, setCases] = useState<Case[]>([]);
   const [error, setError] = useState(''), [notice, setNotice] = useState(''), [loading, setLoading] = useState(false);
@@ -104,7 +107,7 @@ function Workspace({ config }: { config: AppConfig }) {
     return { api: workspaceApi(config, person, controller.signal), controller };
   }, [config, person]);
   useEffect(() => () => controller.abort(), [controller]);
-  const [page, id] = route.split('/');
+  const [page, id, section] = route.split('/');
   const stage = useRef<HTMLElement>(null);
   // Keep keyboard focus on the chosen filter when switching tabs within a list.
   const screen = page === 'tasks' || page === 'rooms' ? page : route;
@@ -135,11 +138,25 @@ function Workspace({ config }: { config: AppConfig }) {
       for (const invitation of invitations) if (!next.some(a => a.challenge.id === invitation.challengeId)) next.push({ challenge: { id: invitation.challengeId, roomId: invitation.roomId, title: invitation.title, summary: invitation.summary, status: invitation.status, isOwner: false, etag: invitation.etag }, owner: false, participation: invitation });
       for (const room of rooms) if (!next.some(a => a.challenge.id === room.challenge.id)) next.push({ challenge: room.challenge, owner: room.isOwner, session: room, participation: room.participation });
       // Show counts and empty states only after the first authorized list load completes.
-      if (version === requestVersion.current) { setActivities(next); setCases(publicCases.items); setReady(true); }
+      if (version === requestVersion.current) {
+        setCandidateModel(capability.candidateSearchModel);
+        setActivities(next); setCases(publicCases.items); setReady(true);
+      }
     } catch (e) { if (version === requestVersion.current) { setActivities([]); setCases([]); setReady(false); setError(friendlyError(e)); } }
     finally { if (version === requestVersion.current) setLoading(false); }
   }, [api]);
   useEffect(() => { void load(); return () => { requestVersion.current++; }; }, [load]);
+  // The public dummy report carries a title, never a machine-specific URL or room identifier.
+  // Only resolve it against the current actor's own open rooms. Opening the panel is read-only.
+  useLayoutEffect(() => {
+    if (!ready || page !== 'demo-candidates' || config.mode !== 'Demo' || !config.demoEngineers?.length) return;
+    const candidates = activities.filter(a => a.owner && a.session?.status === 'open' &&
+      route === 'demo-candidates/' + encodeURIComponent(a.challenge.title));
+    const destination = candidates.length === 1 ? `room/${candidates[0].challenge.id}/candidates` : 'rooms';
+    history.replaceState(null, '', href(destination));
+    setRoute(destination);
+    if (candidates.length !== 1) setNotice('対象の相談を特定できません。活動ルームから選んでください。');
+  }, [activities, config, page, ready, route]);
   // Consume the draft URL after a confirmed API creation, including Back/Forward revisits.
   const draftKey = id || 'new';
   const draft = drafts[`${person}:${draftKey}`] ?? blankDraft(draftKey);
@@ -169,10 +186,18 @@ function Workspace({ config }: { config: AppConfig }) {
     setDrafts(old => ({ ...old, [`${person}:${key}`]: { ...draft, id: key, saved: true }, ...(id ? {} : { [`${person}:new`]: blankDraft('new') }) }));
     go('tasks/drafts');
   }
+  const comparingProfiles = config.mode === 'Demo' && !!config.demoEngineers?.length && page === 'profile';
   function changePerson(value: string) {
     controller.abort(); requestVersion.current++; setReady(false);
-    setPerson(value); setActivities([]); setCases([]); setError(''); setNotice(''); go('home');
+    setPerson(value); setActivities([]); setCases([]); setError(''); setNotice('');
+    if (!comparingProfiles) go('home');
   }
+  const demoSelector = config.mode === 'Demo' && <label>
+    ローカル検証の役割{config.demoEngineersOnly && '（協力者4人）'}
+    <select aria-label="ローカル検証の役割" value={person} onChange={e => changePerson(e.target.value)}>
+      <DemoPersonOptions config={config} />
+    </select>
+  </label>;
   const refresh = <button className="refresh" onClick={() => void load()} disabled={loading}>
     <RefreshCw size={16} aria-hidden="true" />{loading ? '更新中…' : '最新の状態を読み込む'}
   </button>;
@@ -180,14 +205,7 @@ function Workspace({ config }: { config: AppConfig }) {
     <div className="rail">
       <Navigation current={menuPage} invitations={invites.length} />
       <section className="rail-bottom" aria-label="検証用の設定">
-        {config.mode === 'Demo' && <label>
-          ローカル検証の役割
-          <select aria-label="ローカル検証の役割" value={person} onChange={e => changePerson(e.target.value)}>
-            <option value="demo-person-01">相談者（架空）</option>
-            <option value="demo-person-02">協力者（架空）</option>
-            <option value="demo-person-03">別の協力者（架空）</option>
-          </select>
-        </label>}
+        {!comparingProfiles && demoSelector}
         <a href={workflowHref('/validation.html')}><FlaskConical size={17} aria-hidden="true" />既存機能の検証画面</a>
       </section>
     </div>
@@ -218,15 +236,14 @@ function Workspace({ config }: { config: AppConfig }) {
           }} /> : <Missing loading={loading} />)}
           {page === 'rooms' && <Rooms rooms={id === 'ongoing' ? ongoing : rooms} ongoingOnly={id === 'ongoing'} />}
           {page === 'room' && (selected?.session ?
-            <Room key={`${person}:${id}`} activity={selected} api={api} person={person} config={config} onChanged={load} />
+            <Room key={`${person}:${id}`} activity={selected} api={api} person={person} config={config}
+              candidateModel={candidateModel} openCandidates={section === 'candidates'} onChanged={load} />
             : <Missing loading={loading} />)}
           {page === 'knowledge' && <CaseLibrary api={api} initial={cases} />}
           {page === 'case' && <CaseDetail api={api} id={id} key={`${person}:${id}`} />}
           {page === 'profile' && <>
-            <Head title="マイページ" lead="職歴やスキルを登録するには「文書を取り込む」からファイルを選んでください。" />
-            <div className="notice">このページは自分用です。実名開示・事例公開の同意は活動ごとに確認します。</div>
-            <Profiles key={`profile:${person}`} config={config} person={person} />
-            <Documents key={`documents:${person}`} config={config} person={person} />
+            {comparingProfiles && <div className="profile-demo-selector">{demoSelector}</div>}
+            <ProfilePage key={person} config={config} person={person} workspaceLoading={loading} />
             <BusinessAnalysisPanel key={`analysis:${person}`} api={api} />
           </>}
           {!menus.some(m => m.to === page) && !Object.hasOwn(detailTitles, page) && <Missing loading={false} />}
@@ -239,6 +256,29 @@ function Workspace({ config }: { config: AppConfig }) {
       </div>
     </main>
   </div>;
+}
+function ProfilePage({ config, person, workspaceLoading }: { config: AppConfig; person: string; workspaceLoading: boolean }) {
+  const [owner, setOwner] = useState<string>();
+  // Start pending so resolving the owner cannot enable uploads before the
+  // profile effect starts its first read.
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileRevision, setProfileRevision] = useState(0);
+  const refreshSkills = () => setProfileRevision(n => n + 1);
+  function goToUpload() {
+    const heading = document.getElementById('documents-title');
+    heading?.focus({ preventScroll: true });
+    heading?.scrollIntoView({ block: 'start' });
+  }
+  return <>
+    <div className="page-head profile-head">
+      <Head title="マイページ" />
+      <button className="primary" onClick={goToUpload}><Upload size={17} aria-hidden="true" />文書を取り込む</button>
+    </div>
+    <p className="profile-privacy"><ShieldCheck size={17} aria-hidden="true" />このページは自分用です。実名開示・事例公開の同意は活動ごとに確認します。</p>
+    <Profiles config={config} person={person} owner={owner} profileRevision={profileRevision} onReadingChange={setProfileLoading} />
+    <Documents config={config} person={person} onOwnerResolved={setOwner} waitForReads={workspaceLoading || profileLoading}
+      onProfileReady={refreshSkills} onSourceChanged={refreshSkills} />
+  </>;
 }
 function Missing({ loading }: { loading: boolean }) { return <><Head title={loading ? '読み込み中…' : '対象を開けません'} /><p>{loading ? '最新の参加状態を確認しています。' : '参加状態が変わったか、対象が見つかりません。最新の状態を読み込んでください。'}</p><Go to="home">ホームへ</Go></>; }
 function Composer({ demo, draft, update, saveDraft, api, onPosted }: { demo: boolean; draft: Draft; update: (d: Draft) => void; saveDraft: () => void; api: Api; onPosted: (r: Challenge) => void }) {
@@ -327,7 +367,56 @@ function Invitation({ activity, api, onChanged }: { activity: Activity; api: Api
   }
   return <><Go to="invitations" back>参加依頼一覧へ</Go><Head title={activity.challenge.title} /><div className="panel"><Pill>{activity.participation?.status === 'requested' ? '回答待ち' : '回答済み'}</Pill><h2>相談したいこと</h2><p className="preserve-lines">{activity.challenge.summary}</p><Privacy /><p>「参加する」で活動を開始します。依頼者の追加承認は不要です。実名・所属の開示への同意にはなりません。</p>{error && <p role="alert">{error}</p>}<div className="actions"><button className="primary" disabled={busy || activity.participation?.status !== 'requested'} onClick={() => void decide('accepted')}>参加する</button><button disabled={busy || activity.participation?.status !== 'requested'} onClick={() => void decide('declined')}>今回は辞退する</button></div></div></>;
 }
-function Room({ activity, api, person, config, onChanged }: { activity: Activity; api: Api; person: string; config: AppConfig; onChanged: () => Promise<void> }) {
+function matchingReason(routes: string[]) {
+  const labels = {
+    specificSkills: '実務経験の記載', technologyList: '要素技術の記載',
+    probability: '分野', terms: 'キーワード', noul: '経験',
+  };
+  const matches = Object.entries(labels).filter(([key]) => routes.includes(key)).map(([, label]) => label);
+  const reason = (matches.join('・') || '相談内容') + 'が一致';
+  return routes.includes('technologyList') && !routes.includes('specificSkills')
+    ? reason + '（実務経験は未確認）' : reason;
+}
+
+function MatchReason({ match }: { match: AnonymousMatch }) {
+  const task = match.activity && { design: '設計', implementation: '実装', testing: '試験', operations: '運用・保守' }[match.activity];
+  const role = {
+    lead: task ? `${task}を主導・指導` : '主導・指導',
+    contributor: `${task ?? '作業'}を担当`,
+    assisted: task ? `${task}を補助` : '補助として参加',
+    unknown: '役割不明',
+  }[match.role];
+  const period = {
+    underThreeMonths: '3か月未満', threeToSixMonths: '3か月以上半年未満',
+    sixToTwelveMonths: '半年以上1年未満', oneToTwoYears: '1年以上2年未満',
+    twoYearsPlus: '2年以上', unknown: '期間不明',
+  }[match.periodBand];
+  const label = match.topic ? `「${match.topic}」` : '相談内容';
+  const listed = match.relevance === 'listed';
+  const inferred = match.relevance === 'inferred';
+  const reasons = [
+    match.support?.includes('multipleProjects') ? '複数の案件で技術欄と担当作業が一致' : '同じ案件で技術欄と担当作業が一致',
+    ...(match.support?.includes('acquiredSkill') ? ['習得スキルにも記載'] : []),
+  ];
+  return <>
+    {inferred ? <>
+      <p className="match-inference">{match.topic ? label : '関連技術'}を実務で使った可能性が{match.confidence === 'high' ? '高いです。' : 'あります。'}</p>
+      <ul className="match-support" aria-label="推定の根拠">
+        {reasons.map(reason => <li key={reason}><CircleCheck size={15} aria-hidden="true" />{reason}</li>)}
+      </ul>
+    </> : <p>{listed ? (match.topic ? `案件の技術欄に${label}の記載があります。` : '案件の技術欄に関連技術の記載があります。')
+      : match.relevance === 'direct' ? `${label}に直接関係する実務の記載があります。` : `${label}に応用できる実務の記載があります。`}</p>}
+    <div className="status-line match-facts">
+      <span className={listed ? 'match-unverified' : 'state-label teal'}>{listed ? '実務での使用は未確認' : inferred ? `案件で${role}` : role}</span>
+      <span className="tag">関連案件　{period}</span>
+    </div>
+  </>;
+}
+
+function Room({ activity, api, person, config, candidateModel, openCandidates, onChanged }: {
+  activity: Activity; api: Api; person: string; config: AppConfig;
+  candidateModel?: string; openCandidates: boolean; onChanged: () => Promise<void>;
+}) {
   const path = `/workspace/rooms/${activity.session!.id}`;
   const [session, setSession] = useState(activity.session!);
   const [accessError, setAccessError] = useState('');
@@ -416,20 +505,55 @@ function Room({ activity, api, person, config, onChanged }: { activity: Activity
     }
   }
 
-  type Candidate = { token: string; aliasLabel: string; matchingRoutes: string[] };
-  const routeNames: Record<string, string> = {
-    probability: '分野', terms: 'キーワード', noul: '経験', specificSkills: 'スキル',
-  };
+  type Candidate = CandidateResults['items'][number];
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [inviteNotice, setInviteNotice] = useState(''), [inviteError, setInviteError] = useState('');
-  async function findCandidates() {
-    setAction('find'); setInviteError(''); setInviteNotice(''); setCandidates([]);
+  const invitePanel = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    if (!openCandidates) return;
+    // A shared room link should reveal the action on a phone, never start a paid search.
+    const frame = requestAnimationFrame(() => {
+      if (invitePanel.current?.open) invitePanel.current.scrollIntoView({ block: 'nearest' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [openCandidates]);
+  useEffect(() => {
+    const panel = invitePanel.current;
+    if (!panel?.open || !candidates.length) return;
+    // Safari doesn't always focus a tapped button. Don't move someone who has scrolled away.
+    const buttons = panel.querySelector('.actions')?.getBoundingClientRect();
+    if (buttons && buttons.top < window.innerHeight && buttons.bottom > 0) {
+      panel.querySelector('article')?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [candidates]);
+
+  async function findCandidates(withAi: boolean) {
+    if (lock.current) return;
+    lock.current = true;
+    setAction('find'); setInviteError(''); setCandidates([]);
+    setInviteNotice(withAi ? '相談内容と登録済みの案件を照合しています。結果が出るまでこの画面を開いたままお待ちください。' : '');
     try {
-      const { items } = await api<{ items: Candidate[] }>(`/workspace/challenges/${activity.challenge.id}/candidates`);
+      const root = `/workspace/challenges/${activity.challenge.id}`;
+      const { items, mode } = withAi
+        ? await api<CandidateResults>(`${root}/candidate-search`, 'POST', { useOpenAi: true })
+        : await api<CandidateResults>(`${root}/candidates`);
       setCandidates(items);
-      setInviteNotice(items.length ? `協力候補が${items.length}人見つかりました。` : '現在、新たに参加を依頼できる候補はいません。');
-    } catch (e) { setInviteError(friendlyError(e)); }
-    finally { setAction(undefined); }
+      const method = !candidateModel ? '' : !withAi ? '登録語で検索しました。' :
+        mode === 'cached' ? '直近のAI判定を再利用しました。' :
+        mode === 'mixed' ? 'AIで検索し、一部は直近の判定を再利用しました。' : 'AIで検索しました。';
+      setInviteNotice(mode === 'noSources' ? '新たに依頼できる人の中に、照合できる案件がありません。OpenAIには送信していません。' :
+        method + (items.length ? `協力候補が${items.length}人見つかりました。` : '現在、新たに参加を依頼できる候補はいません。'));
+    } catch (e) {
+      setInviteNotice('');
+      if (!withAi) setInviteError(friendlyError(e));
+      else if (e instanceof WorkspaceError && e.code === 'CANDIDATE_AI_BUSY')
+        setInviteError('別のAI処理が実行中か、終了の確認待ちです。「登録語で検索」は利用できます。長く続く場合は管理者にお知らせください。');
+      else if (e instanceof WorkspaceError && e.code === 'IDENTIFYING_CONTENT')
+        setInviteError('相談に識別情報や連絡先などが含まれる可能性があるため、OpenAIには送信していません。');
+      else if (e instanceof WorkspaceError && (e.code === 'SOURCE_REVOKED' || [401, 403, 404].includes(e.status)))
+        setInviteError('参照できる情報や参加状態が変わりました。最新の状態を読み込んでください。');
+      else setInviteError('AI検索を完了できませんでした。時間をおいて再試行するか、登録語で検索してください。');
+    } finally { lock.current = false; setAction(undefined); }
   }
   async function invite(candidate: Candidate) {
     if (lock.current) return;
@@ -479,22 +603,28 @@ function Room({ activity, api, person, config, onChanged }: { activity: Activity
     </div>
     <Privacy />
     {session.isOwner && !closed && (
-      <details className="panel room-invite">
+      <details ref={invitePanel} className="panel room-invite" open={openCandidates}>
         <summary><UserRoundPlus size={18} aria-hidden="true" />匿名で協力を依頼する</summary>
-        <p>相談に関連する経験を持つ人を、この活動内の匿名名で表示します。</p>
-        <button disabled={busy} onClick={() => void findCandidates()}>
-          <UserRoundSearch size={18} aria-hidden="true" />
-          {action === 'find' ? '候補を確認中…' : '匿名の候補を確認'}
-        </button>
+        <p>{candidateModel ? '実務経験の確からしさ、役割、期間で並べます。' :
+          '相談に関連する実務経験や要素技術などをもとに、候補を匿名で表示します。'}検索だけでは参加依頼は送られません。</p>
+        {candidateModel && <p className="subtle">AI検索では相談の題名・概要と、案件の技術・作業・習得スキルの抜粋をOpenAIの {candidateModel} に送信します（有料）。会話は送りません。参加・依頼済みの人は除きます。</p>}
+        <div className="actions">
+          <button className={candidateModel ? 'primary' : undefined} disabled={busy} onClick={() => void findCandidates(!!candidateModel)}>
+            <UserRoundSearch size={18} aria-hidden="true" />
+            {action === 'find' ? '候補を確認中…' : candidateModel ? 'AIで匿名の候補を確認' : '匿名の候補を確認'}
+          </button>
+          {candidateModel && <button disabled={busy} onClick={() => void findCandidates(false)}>登録語で検索</button>}
+        </div>
         {inviteError && <p role="alert">{inviteError}</p>}
         {inviteNotice && <p role="status" className="result-note">{inviteNotice}</p>}
+        {candidates.some(c => c.match) && <p className="subtle">おすすめ順に最大10人を表示します。期間は重複を除いた案件の参加期間です。技術を使った正味の期間は確認できません。</p>}
         {!!candidates.length && (
           <div className="list">
             {candidates.map(candidate => (
               <article className="list-row" key={candidate.token}>
                 <div>
                   <h3>{candidate.aliasLabel}</h3>
-                  <p>{candidate.matchingRoutes.map(route => routeNames[route]).filter(Boolean).join('・') || '相談内容'}が一致</p>
+                  {candidate.match ? <MatchReason match={candidate.match} /> : <p>{matchingReason(candidate.matchingRoutes)}</p>}
                 </div>
                 <button disabled={busy} onClick={() => void invite(candidate)}>
                   <UserRoundPlus size={18} aria-hidden="true" />{candidate.aliasLabel}に参加依頼

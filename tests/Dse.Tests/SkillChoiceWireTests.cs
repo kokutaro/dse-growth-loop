@@ -40,7 +40,7 @@ public sealed class SkillChoiceWireTests
   var evidence=new JsonArray(ids.Reverse().Select(id=>(JsonNode)new JsonObject{["id"]=id,["text"]=text,["documentVersionId"]="immutable-v1",["sourceVersion"]=7}).ToArray());
   var source=new JsonObject{["text"]=SkillChoiceMatching.Input(item,element,concepts),["evidence"]=evidence.DeepClone()};
   var input=SkillSemanticBudget.Prepare(source,ids.Select(id=>new EvidenceReference(id,"immutable-v1",7)).ToArray());var before=input.ToJsonString();var packed=SkillChoiceWire.Prepare(input,q);
-  Assert.Equal("skill-choice-wire-v3",SkillChoiceWire.Version);Assert.Equal("e019",packed["text"]!["candidate"]!["evidenceId"]!.GetValue<string>());
+  Assert.Equal("skill-choice-wire-v4",SkillChoiceWire.Version);Assert.Equal("e019",packed["text"]!["candidate"]!["evidenceId"]!.GetValue<string>());
   Assert.Equal("e019",packed["text"]!["candidate"]!["quote"]!["evidenceId"]!.GetValue<string>());
   Assert.Equal(ids.Length,packed["evidence"]!.AsArray().Select(x=>x!["id"]!.ToString()).Distinct().Count());
   Assert.Equal(Enumerable.Range(0,20).Reverse().Select(i=>"e"+i.ToString("D3")),packed["evidence"]!.AsArray().Select(x=>x!["id"]!.ToString()));
@@ -81,14 +81,14 @@ public sealed class SkillChoiceWireTests
   var collection=await f.Service.CollectAsync(A,Guid.NewGuid().ToString("N"),new("fragment-alias"),default);var c=(await f.Repo.ReadAsync(p,collection.Body!["bindings"]![0]!["candidateId"]!.GetValue<string>(),default))!;return(f,c,await f.Fence.RunAsync("demo",ct=>f.Service.ReadUnderFenceAsync(A,null,ct),default));
  }
  [Fact]
- public async Task Generated_fifty_concept_dictionary_fits_existing_limits_without_external_configuration_changes()
+ public async Task Generated_fifty_concept_dictionary_fits_OpenAI_profile_with_full_schema()
  {
-  var snapshot=Dictionary();var(f,c,d)=await Setup(snapshot);var config=SkillSemanticTestRuntime.Config();config["AiUsage:MaxInputTokens"]="8000";config["AiUsage:MaxOutputTokens"]="3000";config["Jev:OutputLimit"]="3000";
+  var snapshot=Dictionary();var(f,c,d)=await Setup(snapshot);var config=SkillSemanticTestRuntime.Config();config["AiUsage:MaxInputTokens"]="10240";config["AiUsage:MaxOutputTokens"]="3000";config["OpenAI:OutputLimit"]="3000";
   var wire=new SkillSemanticTestRuntime.Wire();using var ai=SkillSemanticTestRuntime.Ai(f,config,wire);var s=new SkillDictionaryService(f.Repo,f.Fence,new(f.Repo,TimeProvider.System),TimeProvider.System,()=>ai);
   var r=await s.SuggestAsync(A,c.Value.Text("id"),Guid.NewGuid().ToString("N"),c.ETag,new(d.Number("version"),d.Text("etag")),default);var run=(await f.Repo.ReadAsync(RecordPartition.Catalog("demo"),r.Text("aiRunId"),default))!.Value;var trace=run["trace"]!;
-  var measurements=new JsonObject{["selectedCount"]=r["selectedCount"]!.DeepClone(),["reason"]=r["reason"]!.DeepClone(),["inputByteBound"]=trace["inputByteBound"]?.DeepClone(),["outputByteBound"]=trace["outputByteBound"]?.DeepClone(),["inputLimit"]=8000,["outputLimit"]=3000,["externalApiCalls"]=0,["transportCalls"]=wire.Calls};
+  var measurements=new JsonObject{["selectedCount"]=r["selectedCount"]!.DeepClone(),["reason"]=r["reason"]!.DeepClone(),["inputByteBound"]=trace["inputByteBound"]?.DeepClone(),["outputByteBound"]=trace["outputByteBound"]?.DeepClone(),["inputLimit"]=10240,["outputLimit"]=3000,["externalApiCalls"]=0,["transportCalls"]=wire.Calls};
   var output=Environment.GetEnvironmentVariable("SKILL_CHOICE_BUDGET_RESULT");if(output is not null)await File.WriteAllTextAsync(output,measurements.ToJsonString(new(){WriteIndented=true}));
-  Assert.Equal(1,wire.Calls);Assert.Equal(52,wire.Last!["questions"]!["skill_match"]!["criteria"]!.AsObject().Count);Assert.InRange(trace["inputByteBound"]!.GetValue<int>(),1,8000);Assert.InRange(trace["outputByteBound"]!.GetValue<int>(),1,3000);
+  Assert.Equal(1,wire.Calls);Assert.Equal(52,wire.Last!["questions"]!["skill_match"]!["criteria"]!.AsObject().Count);Assert.InRange(trace["inputByteBound"]!.GetValue<int>(),1,10240);Assert.InRange(trace["outputByteBound"]!.GetValue<int>(),1,3000);
   var proposal=(await f.Repo.ReadAsync(RecordPartition.Catalog("demo"),r.Text("proposalId"),default))!.Value;var root=new DirectoryInfo(AppContext.BaseDirectory);while(root is not null&&!File.Exists(Path.Combine(root.FullName,"DseGrowthLoop.slnx")))root=root.Parent;var contractDir=Path.Combine(root!.FullName,"tests/Dse.Tests/TestResults");Directory.CreateDirectory(contractDir);await File.WriteAllTextAsync(Path.Combine(contractDir,"skill-choice-contracts.json"),new JsonArray(new JsonObject{["schema"]="RunTrace",["value"]=trace.DeepClone()},new JsonObject{["schema"]="SkillMatchProposal",["value"]=proposal.DeepClone()}).ToJsonString());
   Assert.Equal(SkillChoiceWire.Version,trace["choiceWireVersion"]!.GetValue<string>());Assert.Equal(32,trace["choiceNumericBytes"]!.GetValue<int>());Assert.Equal(SkillChoiceWire.Version,r.Text("wireVersion"));
   var map=SkillChoiceWire.IdMap(SkillChoiceMatching.Question(snapshot.Concepts.OrderBy(x=>x.Id,StringComparer.Ordinal).ToArray()));Assert.Equal(52,map.Values.Distinct().Count());foreach(var(wireId,id)in map)if(!wireId.StartsWith("c"))Assert.Equal(wireId,id);else Assert.Contains(snapshot.Concepts,x=>x.Id==id);
@@ -105,8 +105,8 @@ public sealed class SkillChoiceWireTests
  [Fact]
  public void Output_bound_capacity_is_measured_without_provider_calls_or_discarding_catalogue_entries()
  {
-  var config=SkillSemanticTestRuntime.Config();config["Jev:OutputLimit"]="3000";var model=AiModel.Read(config,"Jev",3000);var concepts=Dictionary().Concepts;var outputMax=Enumerable.Range(1,200).Last(n=>SkillChoiceWire.OutputBound(model,SkillChoiceMatching.Question(Enumerable.Range(0,n).Select(i=>concepts[i%50] with{Id="test-"+i}).ToArray()))<=3000);
-  var path=Environment.GetEnvironmentVariable("SKILL_CHOICE_CAPACITY_RESULT");if(path is not null)File.WriteAllText(path,JsonSerializer.Serialize(new{outputOnlyMaxSkills=outputMax,outputOnlyMaxChoices=outputMax+2,output52=SkillChoiceWire.OutputBound(model,SkillChoiceMatching.Question(concepts)),externalApiCalls=0}));
+  var concepts=Dictionary().Concepts;var outputMax=Enumerable.Range(1,200).Last(n=>SkillChoiceWire.OutputBound(SkillChoiceMatching.Question(Enumerable.Range(0,n).Select(i=>concepts[i%50] with{Id="test-"+i}).ToArray()))<=3000);
+  var path=Environment.GetEnvironmentVariable("SKILL_CHOICE_CAPACITY_RESULT");if(path is not null)File.WriteAllText(path,JsonSerializer.Serialize(new{outputOnlyMaxSkills=outputMax,outputOnlyMaxChoices=outputMax+2,output52=SkillChoiceWire.OutputBound(SkillChoiceMatching.Question(concepts)),externalApiCalls=0}));
   Assert.True(outputMax>=50);Assert.True(outputMax<200);
  }
  [Fact]

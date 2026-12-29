@@ -27,12 +27,12 @@ def prepare(output):
     if len(primary)!=8: raise ValueError('Expected exactly eight changed observed questions')
     tasks = llm.plan(primary, load(DATASET))
     previous = load(ROOT/'evaluation/issue-30/full-llm/all-tasks.json')
-    if any(llm.payload(t, 'dse-luna6-eval')==llm.payload(p, 'dse-luna6-eval') for t in tasks for p in previous):
+    if any(llm.payload(t, llm.MODEL_RESPONSE)==llm.payload(p, llm.MODEL_RESPONSE) for t in tasks for p in previous):
         raise ValueError('Prior identical request exists; resolve exact saved-response reuse before planning new send')
     output.mkdir(parents=True)
     wire_hashes = {};total_tokens = 0;maximum_input = 0;cost = Decimal(0)
     for task in tasks:
-        body = llm.payload(task, 'dse-luna6-eval')
+        body = llm.payload(task, llm.MODEL_RESPONSE)
         bound = len(llm.encode(body))+512
         if bound>16000: raise ValueError('Wire input exceeds existing cap')
         task['inputTokenBound'] = bound
@@ -41,26 +41,28 @@ def prepare(output):
         name = task['id']+'.request.json';save(output/name, body)
         wire_hashes[name] = digest(output/name)
     save(output/'tasks.json', tasks)
-    plan = {'modelVersion': llm.MODEL_RESPONSE, 'promptVersion': llm.PROMPT, 'parseRetries': 3,
+    plan = {'modelVersion': llm.MODEL_RESPONSE, 'promptVersion': llm.PROMPT, 'parseRetries': 0,
             'captureCodeSha256': digest(ROOT/'scripts/llm_rerank_evaluation.py'), 'requests': tasks,
             'minimumRequestIntervalSeconds': 1, 'stopOnHttp429': True}
     save(output/'plan.json', plan)
-    save(output/'manifest.json', {'version':'issue30-person-rerank-ready-v1','executionEnabled':False,'approvalStatus':'pending',
+    save(output/'manifest.json', {'version':'issue30-openai-person-rerank-v1','executionEnabled':False,'approvalStatus':'pending',
          'observedRegression':True,'independentHoldout':False,'modelCalls':0,'changedQuestions':8,'wireRequests':24,
          'automaticRetries':0,'maximumAttemptsPerTask':1,'maximumInputTokensPerCall':maximum_input,'maximumTotalTokens':total_tokens,
-         'maximumCostUsd':str(cost),'maximumCostJpy':str(cost*200),'fxJpyPerUsd':200,'requestedAiBudgetJpy':10,
-         'compatibleExecutor':'llm.capture(task, deployment, path, send, approval, max_attempts=1); legacy batch always reserves and executes up to four attempts, so it must not be used',
-         'sha256': {**{str(p.relative_to(ROOT)):digest(p) for p in (SOURCE,DATASET,Path(__file__),ROOT/'scripts/llm_rerank_evaluation.py',ROOT/'evaluation/issue-30/full-llm/all-tasks.json')},
+         'maximumCostUsd':str(cost),'maximumCostJpy':str(cost*200),'fxJpyPerUsd':200,'requestedAiBudgetJpy':int((cost*200).to_integral_value(rounding='ROUND_UP')),
+         'compatibleExecutor':'issue30_person_limit_rerank.py capture with a matching execution-approval.json',
+         'sha256': {**{str(p.relative_to(ROOT)):digest(p) for p in (SOURCE,DATASET,Path(__file__),ROOT/'scripts/llm_rerank_evaluation.py',ROOT/'scripts/openai_evaluation.py',ROOT/'evaluation/issue-30/full-llm/all-tasks.json')},
                     **{reference(output/name):digest(output/name) for name in ['tasks.json','plan.json',*wire_hashes]}}})
 
 def verify(output):
     manifest = load(output/'manifest.json')
+    if manifest['version'] != 'issue30-openai-person-rerank-v1':
+        raise ValueError('A new OpenAI approval manifest is required')
     for name, expected in manifest['sha256'].items():
         path = Path(name) if Path(name).is_absolute() else ROOT/name
         if digest(path)!=expected: raise ValueError('Frozen input changed: '+name)
     tasks = load(output/'tasks.json')
     for task in tasks:
-        if load(output/(task['id']+'.request.json'))!=llm.payload(task,'dse-luna6-eval'):
+        if load(output/(task['id']+'.request.json'))!=llm.payload(task,llm.MODEL_RESPONSE):
             raise ValueError('Wire payload changed')
         llm.task_reservation(task)
     cost = sum((llm.task_reservation(task) for task in tasks), Decimal(0))
@@ -71,18 +73,20 @@ def verify(output):
 def capture_plan(output, directory):
     manifest = verify(output)
     approval = load(output/'execution-approval.json')
-    if approval.get('manifestSha256') != digest(output/'manifest.json') or Decimal(str(approval.get('approvedBudgetJpy', 0))) < Decimal(manifest['maximumCostJpy']):
+    budget = Decimal(str(approval.get('approvedBudgetJpy', 0)))
+    if (not approval.get('approvalReference', '').strip() or approval.get('manifestSha256') != digest(output/'manifest.json')
+            or not budget.is_finite() or budget < Decimal(manifest['maximumCostJpy'])):
         raise ValueError('Explicit matching budget approval required')
     if directory.exists() and (directory/'approval.json').exists() and load(directory/'approval.json') != approval:
         raise ValueError('Approval changed')
     directory.mkdir(parents=True, exist_ok=True);save(directory/'approval.json', approval)
-    send = llm.sender('https://dse-foundry-ypbunss3xh66m.openai.azure.com/')
+    send = llm.sender()
     results = []
     for task in load(output/'tasks.json'):
         paid = sum((Decimal(r['costUsd']) for r in results), Decimal(0))
-        if (paid+llm.task_reservation(task))*200 > Decimal(str(approval['approvedBudgetJpy'])):
+        if (paid+llm.task_reservation(task))*200 > budget:
             raise ValueError('Approved cost limit reached')
-        result = llm.capture(task, 'dse-luna6-eval', directory/(llm.sha(task['id'].encode())+'.json'), send,
+        result = llm.capture(task, llm.MODEL_RESPONSE, directory/(llm.sha(task['id'].encode())+'.json'), send,
                              approval['approvalReference'], max_attempts=1)
         results.append(result);save(directory/'comparisons.json', results)
         print(task['id'], result['status'], result.get('failure'), result['costUsd'], flush=True)

@@ -10,11 +10,9 @@ namespace Dse.Infrastructure;
 public sealed record PipelinePlan(string Tenant, Dictionary<string, string?> Expected, RecordWrite[] Writes, string ResultId);
 
 // Bounded atomic publication: no row becomes searchable until the complete generation commits.
-// Oversized inputs are held for review rather than silently truncating their experiences.
 public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore store, AccessFence fence, ITextStructurer structurer,
     IDecisionProvider decisions, IdentityResolver identities, IConfiguration config, TimeProvider clock, IConcreteSkillExtractor? skillExtractor = null, IWorkbookStructurer? workbookStructurer = null)
 {
-    public const int MaxFragments = 20;
     private static void SetWorkbookPeriod(JsonObject value, WorkbookPeriodResult period)
     {
         value["periodState"] = period.Warnings.Length == 0 ? "source_precision_resolved" : "source_precision_review";
@@ -57,6 +55,7 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
         else AccessPolicy.RequireSelf(actor, person.Value);
         if (person.Value.Text("publicationState") == "withdrawn") throw new DomainException(409, "SOURCE_REVOKED");
         var department = enrichment && document!.Value.Text("documentType") == "report";
+        var nonSkillEvidence = new HashSet<string>(StringComparer.Ordinal);
         StoredRecord? departmentRecord = null;
         JsonObject entity;
         if (department)
@@ -97,7 +96,8 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                     await Read(ancestor.Text("generationOriginalVersionId"));ancestor=parent.Value;
                 }
             }
-            var touched = new HashSet<string>();
+            var priorFragments = fragments.ToDictionary(x => x.Text("id"), StringComparer.Ordinal);
+            var imported = new List<JsonObject>();
             var version = await Read(document.Value.Text("currentVersionId")) ?? throw new DomainException(409, "SOURCE_REVOKED");
             var spans = new List<StoredRecord>(); string? cursor = null;
             do
@@ -113,10 +113,15 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
             var sections = new Dictionary<string, WorkbookSection>();
             if (workbook)
             {
-                // Capture is complete even when AI capacity cannot cover it. Never silently sample cells.
-                if (spans.Count > WorkbookRules.MaxEvidence) throw new DomainException(422, "WORKBOOK_AI_EVIDENCE_LIMIT");
-                if (spans.Sum(s => s.Value.Text("text").Length + 1) > 8000) throw new DomainException(422, "WORKBOOK_PROFILE_TEXT_LIMIT");
-                var references = spans.Select(r => new EvidenceReference(r.Value.Text("id"), version.Value.Text("id"), r.Value.Number("sourceVersion"))).ToArray();
+                var capture = document.Value["workbookCapture"]!.AsObject();
+                if (capture.Number("spanCount") != spans.Count || spans.Select(x => x.Value.Text("id")).Distinct().Count() != spans.Count)
+                    throw new DomainException(422, "WORKBOOK_STRUCTURE_COVERAGE");
+                var synthetic = SyntheticTestAccess.IsTest(document.Value);
+                if (!synthetic && !department) nonSkillEvidence = WorkbookBatches.NonSkillEvidenceIds(spans);
+                var split = spans.Count > WorkbookRules.MaxEvidence || spans.Sum(s => s.Value.Text("text").Length + 1) > 8000;
+                // Synthetic imports have an explicit one-structure-call approval.
+                if (synthetic && split)
+                    throw new DomainException(422, spans.Count > WorkbookRules.MaxEvidence ? "WORKBOOK_AI_EVIDENCE_LIMIT" : "WORKBOOK_PROFILE_TEXT_LIMIT");
                 foreach (var spanRow in spans)
                 {
                     expected[spanRow.Value.Text("id")] = spanRow.ETag;
@@ -124,21 +129,54 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                         throw new DomainException(422, "UNGROUNDED_EXTRACTION");
                 }
                 var workbookAi = workbookStructurer ?? structurer as IWorkbookStructurer ?? throw new DomainException(422, "WORKBOOK_STRUCTURER_UNAVAILABLE");
-                var structured = await workbookAi.StructureWorkbookAsync(new(actor, job.Text("id"), WorkbookRules.Version, Retriever.TaxonomyVersion,
-                    job.Number("aggregateVersion"), references, []) {PipelineStage="structure-workbook"}, ct);
-                if (structured.Status != AiStatus.Succeeded || structured.Value is null) throw Failure(structured.Status, structured.Failure);
-                try { WorkbookRules.Validate(structured.Value, references.Select(r => r.Id).ToArray(), SyntheticTestAccess.IsTest(document.Value)); }
+                var batches = split ? WorkbookBatches.Plan(spans, config) : [spans.ToArray()];
+                var numberedRows = split ? WorkbookBatches.NumberedRows(spans) : null;
+                var prompt = split ? WorkbookRules.BatchVersion : WorkbookRules.Version;
+                var runs = new List<string>();
+                foreach (var batch in batches)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var references = batch.Select(r => new EvidenceReference(r.Value.Text("id"), version.Value.Text("id"), r.Value.Number("sourceVersion"))).ToArray();
+                    var stage = split ? $"structure-workbook:{prompt}:{runs.Count}" : "structure-workbook";
+                    var structured = await workbookAi.StructureWorkbookAsync(new(actor, job.Text("id"), prompt, Retriever.TaxonomyVersion,
+                        job.Number("aggregateVersion"), references, []) { PipelineStage = stage }, ct);
+                    if (structured.Status != AiStatus.Succeeded || structured.Value is null) throw Failure(structured.Status, structured.Failure);
+                    var result = structured.Value;
+                    try
+                    {
+                        var ids = references.Select(r => r.Id).ToArray();
+                        WorkbookRules.Validate(result, ids, synthetic);
+                        if (split)
+                        {
+                            result = WorkbookBatches.AlignMergedRows(result, batch, numberedRows);
+                            WorkbookRules.Validate(result, ids, false);
+                        }
+                    }
+                    catch (ArgumentException) { throw new DomainException(422, "WORKBOOK_STRUCTURE_COVERAGE"); }
+                    runs.Add(structured.RunId);
+                    foreach (var section in result.Sections)
+                        sections.Add(section.EvidenceIds.Order(StringComparer.Ordinal).First(), section);
+                    IngestionProcessor.WorkbookProgress(sections.Count, split);
+                }
+                var complete = new WorkbookStructure(sections.Values.ToArray());
+                try { WorkbookRules.Validate(complete, spans.Select(r => r.Value.Text("id")).ToArray(), synthetic); }
                 catch (ArgumentException) { throw new DomainException(422, "WORKBOOK_STRUCTURE_COVERAGE"); }
-                foreach (var section in structured.Value.Sections)
-                    sections.Add(section.EvidenceIds.Order(StringComparer.Ordinal).First(), section);
-                document.Value["workbookStructure"] = Node(structured.Value);
-                document.Value["workbookStructureRunId"] = structured.RunId;
-                document.Value["workbookStructureVersion"] = WorkbookRules.Version;
+                document.Value["workbookStructure"] = Node(complete);
+                document.Value["workbookStructureVersion"] = prompt;
+                if (split)
+                {
+                    document.Value.Remove("workbookStructureRunId");
+                    document.Value["workbookStructureRunIds"] = RecordJson.Array(runs);
+                }
+                else
+                {
+                    document.Value.Remove("workbookStructureRunIds");
+                    document.Value["workbookStructureRunId"] = runs.Single();
+                }
             }
             var groupByEvidence = sections.SelectMany(s => s.Value.EvidenceIds.Select(id => (id, key:s.Key))).ToDictionary(p => p.id, p => p.key);
             var groups = spans.OrderBy(x => x.Value.Text("id"), StringComparer.Ordinal)
                 .GroupBy(s => workbook ? groupByEvidence[s.Value.Text("id")] : WordFragmentKey(s)).ToArray();
-            if (groups.Length > MaxFragments) throw new DomainException(422, "PROFILE_FRAGMENT_LIMIT");
             async Task RebindUnchangedEvidence(JsonObject previous, JsonObject value, string text, EvidenceReference[] current)
             {
                 // Historical reads prove lineage only; they never authorize old evidence for search/AI.
@@ -213,8 +251,7 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                 }
                 var fragmentId = Id("experience-", actor.PrincipalId + ":" + document.Value.Text("documentType") + ":" + document.Value.Text("title") + ":" +
                     group.Key);
-                touched.Add(fragmentId);
-                var existing = department ? null : fragments.Find(x => x.Text("id") == fragmentId);
+                priorFragments.Remove(fragmentId, out var existing);
                 if (!expected.ContainsKey(fragmentId)) await Read(fragmentId);
                 var value = existing?.Copy() ?? RecordJson.New("experience", fragmentId, tenant, actor.PrincipalId, document.Value.Strings("scopeIds"), clock.GetUtcNow());
                 var humanConfirmed = existing?.Text("confirmationState") is "self_corrected" or "self_confirmed";
@@ -242,7 +279,7 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                 if (workbook)
                 {
                     value["workbookSectionKind"] = sections[group.Key].Kind;
-                    value["workbookStructureVersion"] = WorkbookRules.Version;
+                    value["workbookStructureVersion"] = document.Value.Text("workbookStructureVersion");
                     if (!humanConfirmed) SetWorkbookPeriod(value, workbookPeriod!);
                     value["skillQuotePolicy"] = WorkbookRules.CellQuotePolicy;
                 }
@@ -250,37 +287,66 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                 value["processingMode"] = config["Ai:Mode"] == "Mock" ? "fixture" : "live";
                 value["updatedAt"] = clock.GetUtcNow();
                 value["sourceVersion"] = (existing?.Number("sourceVersion") ?? 0) + 1;
-                fragments.RemoveAll(x => x.Text("id") == fragmentId); fragments.Add(value);
+                imported.Add(value);
             }
-            foreach (var removed in fragments.Where(f => f.Text("importKey") == document.Value.Text("importKey") && !touched.Contains(f.Text("id"))).ToArray())
+            fragments.Clear();
+            foreach (var removed in priorFragments.Values)
             {
-                if (removed.Text("confirmationState") is "self_corrected" or "self_confirmed")
+                if (removed.Text("importKey") != document.Value.Text("importKey")) fragments.Add(removed);
+                else if (removed.Text("confirmationState") is "self_corrected" or "self_confirmed")
                 {
                     removed["correctionState"] = "conflict";
                     removed["pendingExtraction"] = new JsonObject { ["description"] = "再取込原本から削除されています", ["removed"] = true };
+                    fragments.Add(removed);
                 }
-                else
-                {
-                    if(generation){removed["generationSupersededBy"]=document.Value.Text("id");removed["sourceVersion"]=removed.Number("sourceVersion")+1;Write(removed);}
-                    fragments.Remove(removed);
-                }
+                else if(generation){removed["generationSupersededBy"]=document.Value.Text("id");removed["sourceVersion"]=removed.Number("sourceVersion")+1;Write(removed);}
             }
+            fragments.AddRange(imported);
         }
-        if (fragments.Count is 0 or > MaxFragments) throw new DomainException(422, "PROFILE_FRAGMENT_LIMIT");
+        if (fragments.Count == 0) throw new DomainException(422, "UNGROUNDED_EXTRACTION");
         // Each phase resolves current authority and every span, with repeated document/version
         // reads shared only while the same fence is held. No authority survives an AI wait.
-        async Task<ProfileEvidenceSnapshot[]> CaptureSources(EvidenceReference[] references,string stageName)
+        async Task<ProfileEvidenceSnapshot[]> CaptureSources(EvidenceReference[] references,string stageName,bool collectWorkbookHeaders = false)
         {
             return await PipelineDiagnostics.DuringAsync(stageName,()=>fence.PrepareThenRunAsync(tenant,
-                (reads,token)=>new ProfileEvidenceReadContext(reads,partition,expected,config).CaptureAsync(actor,references,token),
+                async (reads,token)=>
+                {
+                    var context = new ProfileEvidenceReadContext(reads,partition,expected,config);
+                    var captured = await context.CaptureAsync(actor,references,token);
+                    if (collectWorkbookHeaders)
+                    {
+                        // A heading and the cells it governs can belong to different sections.
+                        // Reuse this phase's validated reads, never sharing rows across workbooks.
+                        var importedVersion = document?.Value.Text("currentVersionId");
+                        foreach (var version in references.Where(r => r.DocumentVersionId != importedVersion)
+                                     .Distinct().GroupBy(r => r.DocumentVersionId, StringComparer.Ordinal))
+                        {
+                            token.ThrowIfCancellationRequested();
+                            nonSkillEvidence.UnionWith(context.NonSkillEvidenceIds(version));
+                        }
+                    }
+                    return captured;
+                },
                 (captured,token)=>Task.FromResult(captured),ct));
         }
-        var dependencies=await CaptureSources(fragments.SelectMany(f=>f["evidenceRefs"]!.Deserialize<EvidenceReference[]>(Json)!).ToArray(),"profile_dependencies");
+        var dependencies=await CaptureSources(fragments.SelectMany(f=>f["evidenceRefs"]!.Deserialize<EvidenceReference[]>(Json)!).ToArray(),
+            "profile_dependencies", collectWorkbookHeaders: !department && !SyntheticTestAccess.IsTest(person.Value));
         var refs=dependencies.Select(s=>s.Reference).Distinct().ToArray();
-        var combined = string.Join("\n", fragments.Select(f => f.Text("description")));
-        if (combined.Length > 8000) throw new DomainException(422, "PROFILE_TEXT_LIMIT");
-        entity["description"] = combined;
-        entity["evidenceRefs"] = Node(refs);
+        // The person-wide summary is optional. Do not truncate it or send a
+        // second oversized request: the full source is in the individual sections.
+        var sectionProjection = refs.Length > WorkbookRules.MaxEvidence ||
+            fragments.Sum(f => (long)f.Text("description").Length + 1) - 1 > 8000;
+        var combined = sectionProjection ? "" : string.Join("\n", fragments.Select(f => f.Text("description")));
+        if (sectionProjection)
+        {
+            entity.Remove("description");
+            entity.Remove("evidenceRefs");
+        }
+        else
+        {
+            entity["description"] = combined;
+            entity["evidenceRefs"] = Node(refs);
+        }
         entity["sourceVersion"] = entity.Number("sourceVersion") + 1;
         entity["accessVersion"] = Math.Max(1, entity.Number("accessVersion"));
         entity["activeVersion"] = entity.Number("sourceVersion");
@@ -288,24 +354,29 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
         if (entity.Text("confirmationState") is not ("self_corrected" or "self_confirmed")) entity["confirmationState"] = "ai_unconfirmed";
         entity["totalExperienceMonths"] = ProfileExtraction.TotalMonths(fragments.Where(f => f.Text("workbookSectionKind") != "context").Select(f => f["period"]!.Deserialize<ExperiencePeriod>(Json)!));
         if (!department) entity["experienceIds"] = RecordJson.Array(fragments.Select(f => f.Text("id")));
-        else { entity["summary"] = combined; entity["period"] = Node(new ExperiencePeriod(null, null, "unknown", null)); }
+        else
+        {
+            entity["summary"] = sectionProjection ? document!.Value.Text("title") : combined;
+            if (sectionProjection) entity["evidenceRefs"] = Node(refs);
+            entity["period"] = Node(new ExperiencePeriod(null, null, "unknown", null));
+        }
         entity["correctionState"] = fragments.Any(f => f.Text("correctionState") == "conflict") ? "conflict" : "none";
         async Task<SourceRef[]> SourceRefs(EvidenceReference[] references) =>
             (await CaptureSources(references,"profile_secondary_sources")).Select(s=>s.Source).ToArray();
         var projectionIds = new List<string>();
         // Workbook sections are explicitly structured from the complete capture. This is only
         // the aggregate classification policy; source/ACL/ETag validation above and at commit stays.
-        var workbookOnly = !department && fragments.All(f => f.Text("workbookSectionKind") is "project" or "context");
-        if (workbookOnly) { entity.Remove("classificationResultId"); entity.Remove("decisions"); }
+        var fragmentsOnly = sectionProjection || !department && fragments.All(f => f.Text("workbookSectionKind") is "project" or "context");
+        if (fragmentsOnly) { entity.Remove("classificationResultId"); entity.Remove("decisions"); }
         var projectionFragments = new List<JsonObject>(fragments);
         SpecificSkills CombinedSkills()
         {
-            var parts = projectionFragments.Select(f => f["specificSkills"]?.Deserialize<SpecificSkills>(Json) ?? SpecificSkills.NotEvaluated).ToArray();
+            var parts = fragments.Select(f => f["specificSkills"]?.Deserialize<SpecificSkills>(Json) ?? SpecificSkills.NotEvaluated).ToArray();
             return parts.Any(p => p.State == "not_evaluated") ? SpecificSkills.NotEvaluated :
                 parts.Any(p => p.State == "unknown") || parts.Sum(p => (p.Items?.Length ?? 0) + (p.RejectedItems?.Length ?? 0)) > 40 ? new(SpecificSkillRules.Version, "unknown", null) :
                 new(SpecificSkillRules.Version, "extracted", parts.SelectMany(p => p.Items ?? []).Distinct().ToArray()) { RejectedItems = parts.SelectMany(p => p.RejectedItems ?? []).Distinct().ToArray(), GuardVersion = SpecificSkillRules.GuardVersion };
         }
-        var searchOnlyIds = new HashSet<string>();
+        var secondaryParents = new Dictionary<string, JsonObject>();
         if (!department && config.GetValue<bool>("Profile:SecondaryWorkFragments"))
             foreach (var fragment in fragments)
             {
@@ -319,21 +390,21 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                 var derived = fragment.Copy();
                 derived["id"] = Id("secondary-", fragment.Text("id") + ":" + ProfileExtraction.SecondaryWorkRuleVersion);
                 derived["description"] = secondary; derived["evidenceRefs"] = Node(grounded);
-                projectionFragments.Add(derived); searchOnlyIds.Add(derived.Text("id"));
+                projectionFragments.Add(derived); secondaryParents.Add(derived.Text("id"), fragment);
             }
-        // 正本の月数・訂正対象は増やさず、検索断片だけを上限内で追加する。
-        if (projectionFragments.Count > MaxFragments) throw new DomainException(422, "PROFILE_FRAGMENT_LIMIT");
-        foreach (var fragment in workbookOnly ? projectionFragments : projectionFragments.Append(entity))
+        IngestionProcessor.WorkbookProgress(projectionFragments.Count, sectionProjection);
+        foreach (var fragment in fragmentsOnly ? projectionFragments : projectionFragments.Append(entity))
         {
             var evidence = fragment["evidenceRefs"]!.Deserialize<EvidenceReference[]>(Json)!;
-            // Word-backed personal fragments and their person aggregate share this domain boundary.
-            // Workbook sections and department reports keep their explicitly budgeted legacy prompt.
-            bool wordProfile = !department && fragment.Text("workbookSectionKind") is not ("project" or "context");
-            var classificationPrompt = wordProfile ? WordProfileDomainClassification.Version : PromptVersion;
+            // Synthetic workbook imports retain the contract bound to their approved budget.
+            var workbookSection = fragment.Text("workbookSectionKind") is "project" or "context";
+            var wordProfile = !department && !workbookSection;
+            var classificationPrompt = wordProfile ? WordProfileDomainClassification.Version :
+                workbookSection && !SyntheticTestAccess.IsTest(person.Value) ? WorkbookRules.DomainPrompt : PromptVersion;
             var domainQuestion = wordProfile ? WordProfileDomainClassification.Question() :
-                new ChoiceQuestion("domain", "state.textの経験分野を分類。根拠は訂正前の場合もある。Probabilityは年数・熟練度ではない。", ProfileExtraction.Domains);
+                WorkbookBatches.DomainQuestion();
             var fingerprint = Id("classification-", RecordJson.Canonical(new JsonObject { ["text"] = fragment.Text("description"), ["refs"] = Node(evidence),
-                ["prompt"] = classificationPrompt, ["taxonomy"] = Retriever.TaxonomyVersion, ["mode"] = config["Ai:Mode"], ["model"] = config["Jev:Model"] ?? "mock-v1", ["entity"] = fragment.Text("id") }));
+                ["prompt"] = classificationPrompt, ["taxonomy"] = Retriever.TaxonomyVersion, ["mode"] = config["Ai:Mode"], ["model"] = config["Ai:Mode"] == "Mock" ? "mock-v1" : config["OpenAI:ModelId"], ["entity"] = fragment.Text("id") }));
             var saved = await Read(fingerprint);
             Decisions answer;
             if (saved is not null) answer = saved.Value["decisions"]!.Deserialize<Decisions>(Json)!;
@@ -341,7 +412,7 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
             {
                 var result = await decisions.DecideAsync(new(actor, job.Text("id"), classificationPrompt, Retriever.TaxonomyVersion, entity.Number("sourceVersion"), evidence, []) { PipelineStage="classify:"+fragment.Text("id"),WorkbookSectionKind=fragment.Text("workbookSectionKind") is {Length:>0} sectionKind?sectionKind:null }, fragment.Text("description"),
                     [domainQuestion],
-                    ProfileExtraction.Domains.Concat(new[] { new KeyValuePair<string, string>("handover", "引き継ぎ") }).Select(p => new NoulQuestion(p.Key, p.Value + "の経験がstate.textに明記されているか。根拠は本人訂正前の場合もある。", ProfileExtraction.HasDomainEvidence(fragment.Text("description"), p.Key))).ToArray(), ct);
+                    WorkbookBatches.ExperienceQuestions(fragment.Text("description")), ct);
                 if (result.Status != AiStatus.Succeeded || result.Value is null) throw Failure(result.Status, result.Failure);
                 answer = result.Value;
                 var record = RecordJson.New("classificationResult", fingerprint, tenant, actor.PrincipalId, entity.Strings("scopeIds"), clock.GetUtcNow());
@@ -358,18 +429,36 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
             fragment["decisions"] = Node(answer);
             // A single contract for prose and all workbook cells. Technical column values are
             // already present in authoritative evidence; never promote imported hints directly.
+            var qualificationsOnly = !department && fragment.Text("workbookSectionKind") == "context" && !SyntheticTestAccess.IsTest(person.Value);
+            var skillPrompt = fragment.Text("skillQuotePolicy") == WorkbookRules.CellQuotePolicy ? WorkbookRules.CellSkillPrompt : SpecificSkillRules.ContextPrompt;
             var skillInputHash = Id("skills-", RecordJson.Canonical(new JsonObject {
                 ["text"] = fragment["description"]!.DeepClone(), ["refs"] = Node(evidence),
-                ["version"] = fragment.Text("skillQuotePolicy") == WorkbookRules.CellQuotePolicy ? WorkbookRules.CellSkillPrompt : SpecificSkillRules.ContextPrompt, ["model"] = config["Foundry:ModelId"] ?? "mock-v1",
+                ["version"] = qualificationsOnly ? skillPrompt + ":context-qualifications" : skillPrompt,
+                ["model"] = config["Ai:Mode"] == "Mock" ? "mock-v1" : config["OpenAI:ModelId"],
                 ["mode"] = config["Ai:Mode"] ?? "Mock" }));
             SpecificSkills specific;
             if (fragment == entity) specific = CombinedSkills();
             else if (department || skillExtractor is null) specific = SpecificSkills.NotEvaluated;
+            else if (secondaryParents.TryGetValue(fragment.Text("id"), out var parent))
+            {
+                // The complete source is extracted and validated first. A search-only
+                // excerpt keeps its own domain classification, but never asks the model
+                // to reinterpret the same skills without the surrounding context.
+                var original = parent["specificSkills"]!.Deserialize<SpecificSkills>(Json)!;
+                var secondaryText = fragment.Text("description");
+                var sourceIds = evidence.Select(e => e.Id).ToHashSet(StringComparer.Ordinal);
+                specific = original with
+                {
+                    Items = original.Items?.Where(item => sourceIds.Contains(item.EvidenceId) &&
+                        secondaryText.Contains(item.Raw, StringComparison.Ordinal)).ToArray(),
+                    RejectedItems = null
+                };
+            }
             else if (fragment.Text("skillInputHash") == skillInputHash && fragment["specificSkills"] is not null)
                 specific = fragment["specificSkills"]!.Deserialize<SpecificSkills>(Json)!;
             else
             {
-                var skillResult = await skillExtractor.ExtractSkillsAsync(new(actor, job.Text("id"), fragment.Text("skillQuotePolicy") == WorkbookRules.CellQuotePolicy ? WorkbookRules.CellSkillPrompt : SpecificSkillRules.ContextPrompt,
+                var skillResult = await skillExtractor.ExtractSkillsAsync(new(actor, job.Text("id"), skillPrompt,
                     Retriever.TaxonomyVersion, entity.Number("sourceVersion"), evidence, []) { PipelineStage="skills:"+fragment.Text("id"),WorkbookSectionKind = fragment.Text("workbookSectionKind") is { Length: > 0 } kind ? kind : null }, fragment.Text("description"), ct);
                 if (skillResult.Status != AiStatus.Succeeded || skillResult.Value is null) throw Failure(skillResult.Status, skillResult.Failure);
                 specific = SpecificSkillRules.RequireContext(skillResult.Value);
@@ -382,6 +471,19 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                 var captured=await context.CaptureAsync(actor,evidence,token);
                 var sourceRefs=captured.Select(s=>s.Source).ToArray();
                 specific = SpecificSkillRules.Assess(specific, sourceRefs.ToDictionary(e => e.Id, e => e.Text), fragment.Text("description"), fragment.Text("workbookSectionKind") == "context" ? "context" : entity.Text("kind"));
+                // Keep full source coverage and audit runs. Apply this after validation on
+                // both new and cached results, before building any profile or document view.
+                if (workbookSection && !department && !SyntheticTestAccess.IsTest(person.Value))
+                {
+                    bool Keep(SpecificSkill skill) => !nonSkillEvidence.Contains(skill.EvidenceId) &&
+                        (!qualificationsOnly || skill.Basis == "qualification");
+                    var rejected = specific.RejectedItems?.Where(r => Keep(r.Item)).ToArray();
+                    specific = specific with
+                    {
+                        Items = specific.Items?.Where(Keep).ToArray(),
+                        RejectedItems = rejected is { Length: > 0 } ? rejected : null
+                    };
+                }
                 fragment["specificSkills"] = Node(specific); fragment["skillInputHash"] = skillInputHash;
                 // Knowledge is a document claim, not an assertion about someone's performed work.
                 // Keep the complete current evidence for normal operator collection and review.
@@ -416,9 +518,10 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
                 return prepared;
             },(prepared,token)=>Task.FromResult(prepared),ct));
             projection["classificationResultIds"] = RecordJson.Array([fingerprint]); Write(projection); projectionIds.Add(unitId);
-            if (!department && fragment != entity && !searchOnlyIds.Contains(fragment.Text("id"))) Write(fragment);
+            if (!department && fragment != entity && !secondaryParents.ContainsKey(fragment.Text("id"))) Write(fragment);
+            IngestionProcessor.WorkbookProgress();
         }
-        if (workbookOnly) entity["specificSkills"] = Node(CombinedSkills());
+        if (fragmentsOnly && !department) entity["specificSkills"] = Node(CombinedSkills());
         if (department)
         {
             entity["fragments"] = Node(fragments.Select(f => { var value = f.Copy(); value["kind"] = "departmentActivityFragment"; value.Remove("personId"); return value; }).ToArray());
@@ -454,7 +557,7 @@ public sealed class ProfilePipeline(IPrimaryRepository repository, IRecordStore 
         var partition = RecordPartition.Catalog(plan.Tenant);
         foreach (var (id, etag) in plan.Expected)
             if ((await repository.ReadAsync(partition, id, token))?.ETag != etag) throw new DomainException(409, "SOURCE_REVOKED");
-        await store.CommitAsync(partition, [.. plan.Writes, .. extra], token);
+        await store.CommitProfileAsync(partition, [.. plan.Writes, .. extra], token);
         return true;
     }, ct);
 }

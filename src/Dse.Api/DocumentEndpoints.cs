@@ -7,8 +7,8 @@ public static class DocumentEndpoints
     public sealed record RetryInput([property: JsonRequired] string Reason);
     public static void MapDocuments(this RouteGroupBuilder api, bool demo = false)
     {
-        api.MapGet("/documents",(int? pageSize,string? continuationToken,HttpContext context,IPrimaryRepository repository,AccessFence fence,PageTokens cursors,CancellationToken ct)=>
-            new FencedResult(fence,RecordEndpoints.Actor(context).TenantId,async token=>
+        api.MapGet("/documents",(int? pageSize,string? continuationToken,HttpContext context,AccessFence fence,PageTokens cursors,CancellationToken ct)=>
+            new ReadOnlyFencedResult(fence,RecordEndpoints.Actor(context).TenantId,async (repository,token)=>
             {
                 var actor=RecordEndpoints.Actor(context);var size=pageSize??20;var filter="owned-documents:"+size;
                 var page=await repository.QueryAsync(RecordPartition.Catalog(actor.TenantId),"document",null,null,size,cursors.Decode(actor,filter,continuationToken),token);
@@ -76,8 +76,8 @@ public static class DocumentEndpoints
             context.Response.Headers.Location = result.Location;
             return Results.Json(result.Body, statusCode: result.Status);
         });
-        api.MapGet("/upload-context", (HttpContext context, IPrimaryRepository repository, IngestionOptions limits, AccessFence fence, CancellationToken ct) =>
-            new FencedResult(fence, RecordEndpoints.Actor(context).TenantId, async token =>
+        api.MapGet("/upload-context", (HttpContext context, IngestionOptions limits, AccessFence fence, CancellationToken ct) =>
+            new ReadOnlyFencedResult(fence, RecordEndpoints.Actor(context).TenantId, async (repository, token) =>
             {
                 var actor = RecordEndpoints.Actor(context);
                 var person = await repository.ReadAsync(RecordPartition.Catalog(actor.TenantId), actor.PersonId, token) ?? throw new DomainException(404, "NOT_FOUND");

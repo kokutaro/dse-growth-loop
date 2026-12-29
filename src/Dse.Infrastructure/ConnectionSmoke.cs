@@ -1,10 +1,7 @@
 using System.Diagnostics;
-using System.Net;
-using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Azure;
-using Azure.Core;
 using Azure.Identity;
 using Azure.Storage.Blobs;
 using Azure.Storage.Queues;
@@ -31,9 +28,9 @@ public static class ConnectionSmoke
             config["Cosmos:Database"] != "dse-growth-loop" ||
             !Endpoint(config["Cosmos:Endpoint"], ".documents.azure.com") ||
             !Endpoint(config["Storage:BlobEndpoint"], ".blob.core.windows.net") ||
-            !Endpoint(config["Storage:QueueEndpoint"], ".queue.core.windows.net") || !Endpoint(config["KeyVault:Uri"], ".vault.azure.net") ||
-            !Regex.IsMatch(config["Jev:SecretVersion"] ?? "", @"\A[0-9a-f]{32}\z"))
-            throw new InvalidOperationException("Connection smoke requires explicit Azure dummy-only approval, isolated run ID, fixed secret version and MI");
+            !Endpoint(config["Storage:QueueEndpoint"], ".queue.core.windows.net") ||
+            !OpenAiCredentials.IsConfigured(config["OPENAI_API_KEY"]))
+            throw new InvalidOperationException("Connection smoke requires explicit Azure dummy-only approval, isolated run ID, an OpenAI key and MI");
     }
 
     public static async Task<bool> RunAsync(IConfiguration config, CancellationToken ct)
@@ -108,15 +105,11 @@ public static class ConnectionSmoke
             await Check("poison-send", async () => { await queues.GetQueueClient("ingestion-poison").SendMessageAsync(id, cancellationToken: ct); return null; });
             await Check("originals-upload-denied", async () => { await blobs.GetBlobContainerClient("originals").GetBlobClient("validation/" + id + "-denied.txt").UploadAsync(BinaryData.FromString("DSE dummy"), overwrite: false, cancellationToken: ct); return null; }, true);
         }
-        await Check("key-vault-fixed-version-read", async () =>
+        await Check("openai-key-configured", async () =>
         {
-            var token = await credential.GetTokenAsync(new TokenRequestContext(["https://vault.azure.net/.default"]), ct);
-            using var client = new HttpClient();
-            using var request = new HttpRequestMessage(HttpMethod.Get, config["KeyVault:Uri"]!.TrimEnd('/') + "/secrets/jev-api-key/" + config["Jev:SecretVersion"] + "?api-version=7.4");
-            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
-            using var response = await client.SendAsync(request, ct); response.EnsureSuccessStatusCode();
-            using var document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-            if (string.IsNullOrWhiteSpace(document.RootElement.GetProperty("value").GetString())) throw new InvalidOperationException(); return null;
+            // Exercise the runtime credential source without sending an inference request.
+            _ = await new OpenAiCredentials(config).BearerAsync("OpenAI", ct);
+            return null;
         });
         Console.WriteLine(JsonSerializer.Serialize(new { runId = id, role, inferenceAttempts = 0, results }));
         return passed;

@@ -26,8 +26,14 @@ public partial class AiTests
         var entered=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);var release=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var handler=new Handler(async(_,_)=>{entered.TrySetResult();await release.Task;return Response(Fixture("choice"));});
         using var first=Service(Config(),store,handler);using var second=Service(Config(),store,handler);
-        var a=Decide(first,context);await entered.Task;
-        var b=Decide(second,context);release.TrySetResult();
+        var a=Decide(first,context);
+        Task<AiResult<Decisions>> b;
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            b=Decide(second,context);
+        }
+        finally { release.TrySetResult(); }
         var results=await Task.WhenAll(a,b);Assert.All(results,r=>Assert.Equal(AiStatus.Succeeded,r.Status));Assert.Equal(1,handler.Calls);
         var runs=await store.QueryAsync(RecordPartition.Catalog("demo"),"aiRun","jobId",context.JobId,100,null,default);
         Assert.All(runs.Items,r=>Assert.Null(r.Value["aiResult"]));
@@ -142,7 +148,7 @@ public partial class AiTests
         public List<string> Operations=[];
         public async Task<AiWireResponse> SendAsync(AiModel model,JsonObject body,int max,CancellationToken ct)
         {
-            Operations.Add(model.Provider=="Jev"?"decide":body["response_format"]!["json_schema"]!["name"]!.GetValue<string>());
+            Operations.Add(body["response_format"]!["json_schema"]!["name"]!.GetValue<string>());
             return (await MockAiTransport.Instance.SendAsync(model,body,max,ct)) with{Usage=new(100,50,false)};
         }
     }
@@ -170,8 +176,7 @@ public partial class AiTests
     public async Task Durable_worker_partial_success_restarts_after_six_minutes_without_repeating_successful_transport(string checkpoint,int partialCalls)
     {
         using var h=new IngestionHarness();var transport=new PipelineReplayTransport();var config=Config();
-        config["AiUsage:AccountingMode"]="Disabled";config["AiUsage:MaxInputTokens"]="10240";config["AiUsage:MaxOutputTokens"]="4096";
-        config["Jev:OutputLimit"]="4096";config["Foundry:OutputLimit"]="4096";
+        config["AiUsage:AccountingMode"]="Disabled";config["AiUsage:MaxInputTokens"]="10240";config["AiUsage:MaxOutputTokens"]="4096";config["OpenAI:OutputLimit"]="4096";
         var partition=RecordPartition.Catalog("demo");
         AiService Ai(IRecordStore store)
         {var repo=new PrimaryRepository(store);return new(config,repo,new(repo),new(repo),new(store,h.Clock),transport,h.Clock);}
@@ -275,7 +280,7 @@ public partial class AiTests
         var store=new MemoryRecordStore();var context=await DurableContext(store);var config=Config();
         var handler=new Handler((_,_)=>Task.FromResult(Response(Fixture("choice"))));
         using(var first=Service(config,store,handler))Assert.Equal(AiStatus.Succeeded,(await Decide(first,context)).Status);
-        if(change=="model")config["Jev:InputUsdPerMillion"]="0.043";
+        if(change=="model")config["OpenAI:InputUsdPerMillion"]="0.043";
         if(change=="prompt")context=context with{PromptVersion="changed-prompt"};
         if(change=="dictionary")
         {

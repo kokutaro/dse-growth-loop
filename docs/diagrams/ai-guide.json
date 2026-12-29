@@ -1,0 +1,1237 @@
+{
+  "asOf": "2026-12-28",
+  "model": "gpt-6-luna",
+  "environment": "ローカル版 · Live",
+  "endpoint": "https://api.openai.com/v1/chat/completions",
+  "groups": [
+    {
+      "id": "profile",
+      "name": "文書とプロフィール",
+      "icon": "file",
+      "brief": "原本から検索用データができるまで"
+    },
+    {
+      "id": "workspace",
+      "name": "相談と協力依頼",
+      "icon": "people",
+      "brief": "課題の作成から匿名の参加まで"
+    },
+    {
+      "id": "cases",
+      "name": "会話と公開事例",
+      "icon": "chat",
+      "brief": "参加者限定の会話が他の社員に届く条件"
+    },
+    {
+      "id": "search",
+      "name": "検証画面の検索",
+      "icon": "search",
+      "brief": "社員画面の匿名照合とは別の経路"
+    },
+    {
+      "id": "governance",
+      "name": "分析と技能辞書",
+      "icon": "chart",
+      "brief": "許可済みの事例と承認済みの技能を使う"
+    },
+    {
+      "id": "evaluation",
+      "name": "検証専用の処理",
+      "icon": "flask",
+      "brief": "架空人物、接続試験、評価スクリプト"
+    }
+  ],
+  "overview": [
+    {
+      "key": "profile",
+      "label": "職歴を登録",
+      "icon": "file",
+      "flow": [
+        "upload",
+        "structure",
+        "classify",
+        "skills",
+        "project",
+        "mine"
+      ],
+      "cells": [
+        [
+          "本人が文書を登録",
+          "Excel のセル・Word の段落"
+        ],
+        [
+          "構造化・分類・技能抽出",
+          "本文と出典を送り、原文と照合",
+          "ai"
+        ],
+        [
+          "経験・スキル・検索単位",
+          "原本と根拠を版ごとに保存"
+        ],
+        [
+          "本人のマイページ",
+          "スキルから原文を確認・訂正"
+        ]
+      ]
+    },
+    {
+      "key": "invite",
+      "label": "協力者を探す",
+      "icon": "people",
+      "flow": [
+        "question",
+        "invite",
+        "participate"
+      ],
+      "cells": [
+        [
+          "相談者が候補を確認",
+          "課題のタイトルと本文"
+        ],
+        [
+          "AI または登録語で照合",
+          "AI 検索時は役割・期間も集計",
+          "conditional"
+        ],
+        [
+          "匿名候補の対応表・実行記録",
+          "依頼用の識別子は10分間有効"
+        ],
+        [
+          "相談者の活動ルーム",
+          "匿名の候補と一致理由を表示"
+        ]
+      ]
+    },
+    {
+      "key": "assist",
+      "label": "会話を支援",
+      "icon": "chat",
+      "flow": [
+        "post",
+        "assist",
+        "suggest"
+      ],
+      "cells": [
+        [
+          "参加者が発言",
+          "支援が有効なルームのみ"
+        ],
+        [
+          "必要性を判定し、事例を選ぶ",
+          "直近の人の発言と公開済み事例",
+          "conditional"
+        ],
+        [
+          "支援の判定・参考事例",
+          "該当時だけルームに1件投稿"
+        ],
+        [
+          "ルームの参加者",
+          "全員が読める事例だけを紹介"
+        ]
+      ]
+    },
+    {
+      "key": "cases",
+      "label": "事例を公開",
+      "icon": "book",
+      "flow": [
+        "draft",
+        "consent",
+        "publish"
+      ],
+      "cells": [
+        [
+          "主催者が下書きを依頼",
+          "人の発言と解決結果"
+        ],
+        [
+          "6項目の要約・公開時の分類",
+          "間に全員の公開同意と承認",
+          "ai"
+        ],
+        [
+          "下書き → 公開版と索引",
+          "発言原文はルーム内に残す"
+        ],
+        [
+          "許可された社員",
+          "承認済みの要約を閲覧"
+        ]
+      ]
+    },
+    {
+      "key": "browse",
+      "label": "事例を探す",
+      "icon": "search",
+      "flow": [
+        "browse"
+      ],
+      "cells": [
+        [
+          "社員が検索語を入力",
+          "事例・ナレッジの検索欄"
+        ],
+        [
+          "登録済みの語と照合",
+          "いずれかの検索語が一致",
+          "local"
+        ],
+        [
+          "公開版と検索単位を参照",
+          "版別に参照 ID を用意"
+        ],
+        [
+          "公開範囲内の社員",
+          "6項目の要約と根拠の区別"
+        ]
+      ]
+    },
+    {
+      "key": "analysis",
+      "label": "事業を分析",
+      "icon": "chart",
+      "flow": [
+        "consent",
+        "analysis",
+        "decision"
+      ],
+      "cells": [
+        [
+          "分析担当者が実行",
+          "分析同意済みの事例の要約"
+        ],
+        [
+          "事業仮説を作る",
+          "既定は独立課題3件・2部署以上",
+          "conditional"
+        ],
+        [
+          "分析ジョブ・参照元の版",
+          "集計値はアプリで計算"
+        ],
+        [
+          "分析を実行した本人",
+          "根拠を開いて人が判断"
+        ]
+      ]
+    },
+    {
+      "key": "natural",
+      "label": "検索を検証",
+      "icon": "flask",
+      "flow": [
+        "direct",
+        "conditions",
+        "retrieve",
+        "rerank"
+      ],
+      "cells": [
+        [
+          "検証画面で質問",
+          "自然文または手動の検索条件"
+        ],
+        [
+          "質問分類・再順位付け",
+          "一次検索はアプリ内で実行",
+          "conditional"
+        ],
+        [
+          "検索条件と順位の記録",
+          "候補と根拠の対応を再検査"
+        ],
+        [
+          "権限のある検索者",
+          "人・部署活動・事例と根拠"
+        ]
+      ]
+    },
+    {
+      "key": "dictionary",
+      "label": "技能辞書",
+      "icon": "layers",
+      "flow": [
+        "dictionary",
+        "review"
+      ],
+      "cells": [
+        [
+          "運用者が照合を依頼",
+          "候補の原文と承認済み辞書"
+        ],
+        [
+          "対応する技能を提案",
+          "定義・別名と候補を比較",
+          "conditional"
+        ],
+        [
+          "辞書の照合提案",
+          "人が審査してから辞書に反映"
+        ],
+        [
+          "権限のある運用者",
+          "辞書を使った検索・検証"
+        ]
+      ]
+    },
+    {
+      "key": "testing",
+      "label": "専用の試験",
+      "icon": "code",
+      "flow": [
+        "synthetic",
+        "eval",
+        "smoke"
+      ],
+      "cells": [
+        [
+          "運用者・開発者が実行",
+          "架空人物や評価用データ"
+        ],
+        [
+          "取込・比較・接続の試験",
+          "別環境では設定を再確認",
+          "conditional"
+        ],
+        [
+          "検証用の記録・ファイル",
+          "通常の検索対象から除外"
+        ],
+        [
+          "管理者・評価担当者",
+          "専用の画面やレポートで確認"
+        ]
+      ]
+    }
+  ],
+  "roles": [
+    {
+      "id": "owner",
+      "name": "登録者本人",
+      "role": "member",
+      "screen": "マイページ",
+      "can": "自分の原本、抽出した経験、スキル、引用箇所を確認し訂正する。",
+      "limit": "原文と条件がそろえば、本人が確認する前でも匿名の候補になり得る。",
+      "flow": [
+        "upload",
+        "mine",
+        "project"
+      ]
+    },
+    {
+      "id": "requester",
+      "name": "相談者・主催者",
+      "role": "ルームの作成者",
+      "screen": "活動ルーム",
+      "can": "匿名候補の一致理由を確認し、依頼先を自分で選ぶ。結果を保存して事例案を依頼できる。",
+      "limit": "候補一覧から本名や元の職歴表は読めない。依頼済み・参加済みの人は新しい候補から外れる。",
+      "flow": [
+        "question",
+        "invite",
+        "participate",
+        "draft"
+      ]
+    },
+    {
+      "id": "peer",
+      "name": "協力者・参加者",
+      "role": "有効な参加資格",
+      "screen": "参加依頼・活動ルーム",
+      "can": "招待を承諾してから会話に参加。下書きを確認し、実名開示、公開、分析利用をそれぞれ判断する。",
+      "limit": "招待だけで会話全体は読めない。実名開示はそのルーム内で全員の同意が有効な間に限る。",
+      "flow": [
+        "participate",
+        "post",
+        "assist",
+        "suggest",
+        "consent"
+      ]
+    },
+    {
+      "id": "reader",
+      "name": "事例を探す社員",
+      "role": "member ＋ 公開範囲",
+      "screen": "事例・ナレッジ",
+      "can": "公開中の事例を一覧またはキーワードから探し、承認済みの要約を読む。",
+      "limit": "元の会話、非公開の下書き、人物の内部 ID、原本へのリンクは含まれない。",
+      "flow": [
+        "browse",
+        "publish"
+      ]
+    },
+    {
+      "id": "publisher",
+      "name": "公開承認者",
+      "role": "publisher",
+      "screen": "対象ルームの事例審査",
+      "can": "対象ルームへの権限と同じ版への全員の同意を確認し、公開を承認する。",
+      "limit": "承認だけでは分析に使えない。更新・撤回・権限の変更時には利用条件を再確認する。",
+      "flow": [
+        "consent",
+        "publish"
+      ]
+    },
+    {
+      "id": "analyst",
+      "name": "分析担当者",
+      "role": "member ＋ analyst",
+      "screen": "マイページ → 許可済み課題の分析",
+      "can": "分析利用の同意がそろった要約から、自分の分析結果とその参照元を確認する。",
+      "limit": "他の担当者の実行結果と参加者の私的な会話には、この権限だけではアクセスできない。",
+      "flow": [
+        "analysis",
+        "decision"
+      ]
+    },
+    {
+      "id": "operator",
+      "name": "運用者・検証者",
+      "role": "member ＋ operator",
+      "screen": "検証画面・技能辞書・架空人物",
+      "can": "参照できる資料で分類や順位を検証し、技能辞書の提案を審査する。自分が管理する架空人物を検証できる。",
+      "limit": "運用者にも原文の権限を適用。Demo では検証用検索の入口を一般の検証用ユーザーにも開く。",
+      "flow": [
+        "direct",
+        "conditions",
+        "rerank",
+        "dictionary",
+        "synthetic"
+      ]
+    }
+  ],
+  "stores": [
+    [
+      "original",
+      "原本",
+      "blobs/originals/",
+      "ファイル本体",
+      "アップロードを受け付ける前に、版別のキーで Word・Excel を保存。原本取得には文書の権限が必要。",
+      "DocumentIngestion",
+      "upload"
+    ],
+    [
+      "extracted",
+      "抽出した原文",
+      "blobs/extracted/",
+      "読み取ったテキスト",
+      "段落やセルから取り出した本文。出典レコードと対応させて再処理・引用確認に使う。",
+      "IngestionProcessor",
+      "upload"
+    ],
+    [
+      "docs",
+      "文書と根拠",
+      "records.json · catalog",
+      "document / documentVersion / evidenceSpan",
+      "版、出典、位置、原文、処理の進み具合。古い版が残っていても、通常の検索は利用可能な現行版に限定。",
+      "ProfilePipeline",
+      "structure"
+    ],
+    [
+      "people",
+      "経験とスキル",
+      "records.json · catalog",
+      "person / experience / departmentActivity / documentFragment",
+      "人、経験、部署活動、原文の区分。技能は経験内の specificSkills として引用・状態と一緒に保持。",
+      "ProfilePipeline",
+      "skills"
+    ],
+    [
+      "index",
+      "検索用データ",
+      "records.json · catalog",
+      "classificationResult / searchUnit",
+      "分類確率、経験を示す判定、正規化した語、技術、根拠参照、公開範囲と版。検索時に原本側の状態も再確認。",
+      "Projections",
+      "project"
+    ],
+    [
+      "rooms",
+      "相談と会話",
+      "records.json · catalog / conversations",
+      "challenge / session / participation / message / outcome",
+      "課題は catalog、発言や参加・解決結果はルーム単位。匿名の対応情報はサーバー内に保持。",
+      "AnonymousWorkspaceService",
+      "participate"
+    ],
+    [
+      "case",
+      "公開前と公開後",
+      "records.json · conversations → catalog",
+      "knowledgeDraft / knowledge / searchUnit",
+      "ルームの下書きに同意・承認の状態を保持。公開が成功した版だけを事例と検索用データに反映。",
+      "Knowledge",
+      "publish"
+    ],
+    [
+      "admin",
+      "分析と辞書",
+      "records.json · catalog",
+      "job / skillCandidate / skillMatchProposal",
+      "分析結果・判定と参照した版、辞書の候補と提案を保持。閲覧時にも実行者・資料の権限を検査。",
+      "BusinessAnalysisService",
+      "analysis"
+    ],
+    [
+      "jobs",
+      "非同期の実行",
+      "queue.json ＋ records.json",
+      "ジョブ通知 / job / ルームのイベント",
+      "キューはジョブを起動するための ID や版などを運ぶ。Worker は保存済みの対象を読み直し、完了・失敗を記録。",
+      "IngestionStorage",
+      "post"
+    ],
+    [
+      "runs",
+      "AI と検索の履歴",
+      "records.json",
+      "aiRun / aiExecution / retrievalRun",
+      "モデル・プロンプトの版、入力ハッシュ、根拠 ID、使用量や状態など。検索記録には条件・候補・順位なども残る。",
+      "AiService",
+      "rerank"
+    ],
+    [
+      "reuse",
+      "結果の再利用",
+      "メモリ ＋ records.json",
+      "aiResultReceipt / aiResultPayload",
+      "共通の短期キャッシュは5分。取込の成功応答は別途保存し、一致する入力での再利用枠は24時間。再利用の期限は削除期限ではない。",
+      "AiResultReceipts",
+      "classify"
+    ]
+  ],
+  "routes": [
+    {
+      "id": "upload",
+      "group": "profile",
+      "title": "ファイルから原文を取り出す",
+      "action": "本人がマイページの「文書を取り込む」で登録、または版を更新",
+      "input": "Word の段落・表、Excel の全シート。非表示のシートや行、記入例や操作説明も読取対象になる。",
+      "transform": "サーバーが形式を検査し、Worker が段落やセルを根拠単位に分解。シート・番地・結合範囲・保存済み値などを記録する。",
+      "save": "blobs/originals と blobs/extracted。catalog に document、documentVersion、evidenceSpan と job。",
+      "view": "本人はマイページから資料の処理状況、版、出典を確認できる。この段階では検索に出ない。",
+      "guard": "画像の OCR や数式の再計算はしない。原本ファイルそのものをモデルに渡す処理はない。",
+      "api": "POST /api/v1/documents · POST /api/v1/documents/{id}/versions",
+      "sources": [
+        "DocumentIngestion",
+        "OfficeExtraction",
+        "IngestionProcessor"
+      ],
+      "prompts": []
+    },
+    {
+      "id": "structure",
+      "group": "profile",
+      "title": "案件の境界と期間を整理する",
+      "action": "抽出後に取込ジョブが自動実行",
+      "input": "Excel はセルの本文、位置、まとまり、短い参照 ID。Word は段落や表の原文から選ばせ、本文を作り直させない。",
+      "transform": "Excel は100件または計8,000文字を超えると分割し、案件と案件外に整理。Word は原文ごとに構造化。アプリが漏れ・重なり・日付を検査する。",
+      "save": "文書の workbookStructure と実行記録 aiRun。後続で experience または departmentActivity と出典を保存。",
+      "view": "本人には案件・期間・案件外の文脈が見える。処理途中の断片だけを新しい検索結果にはしない。",
+      "guard": "通常の Excel は分割数・区分数を20で打ち切らない。ファイルや1回分の入力枠には上限がある。架空人物用には別の制限を設けている。",
+      "api": "Worker · ingestion → enrichment",
+      "sources": [
+        "ProfilePipeline",
+        "WorkbookBatches",
+        "WorkbookWire",
+        "D:WorkbookStructure"
+      ],
+      "prompts": [
+        "workbook-context-v3",
+        "workbook-batch-v3",
+        "profile-word-evidence-v2"
+      ]
+    },
+    {
+      "id": "classify",
+      "group": "profile",
+      "title": "分野と経験の根拠を判定する",
+      "action": "区分ごとの構造化後、または本人の訂正後に必要な箇所を処理",
+      "input": "区分の説明と根拠、分野の選択肢、経験に関する質問。Word などでは集約した説明や、該当する副次業務も分類する。",
+      "transform": "モデルは分野ごとの確率、選択、確信度や経験の判定を返す。アプリが確率と合計を検査し、検索用の分野と条件を作る。",
+      "save": "catalog の classificationResult。経験・部署活動に判定と参照 ID を結び付け、aiRun に版や使用量を記録。",
+      "view": "取込後の検索で分野・経験の条件に使う。確率はモデルの推定で、熟練度や本人による経験認定を意味しない。",
+      "guard": "通常の Excel、Word、検証用などで指示を切り替える。入力と版が一致し再利用できる結果は、同じ推論を繰り返さない。",
+      "api": "Worker · classify / decide",
+      "sources": [
+        "ProfilePipeline",
+        "WordProfileDomainClassification",
+        "SearchClassification",
+        "AiCodecs"
+      ],
+      "prompts": [
+        "workbook-domain-v2",
+        "profile-domain-v2",
+        "profile-v1"
+      ]
+    },
+    {
+      "id": "skills",
+      "group": "profile",
+      "title": "要素技術と実務経験を分ける",
+      "action": "分類した本人の経験ごとに技能を抽出",
+      "input": "Excel は区分内のセル本文と参照 ID。Word などは説明と根拠。説明文もこの時点までに外部送信され得る。",
+      "transform": "モデルが元表現、引用先、表示名候補、種類を返す。アプリが引用を原文と照合し、文脈・重複を検査。技術の列挙と担当した作業を区別する。",
+      "save": "experience.specificSkills に採用候補と出典。内容の確認用に documentFragment も用意し、実行は aiRun に記録。",
+      "view": "本人は要素技術、実務経験、知識・学習、資格の4分類で確認できる。案件外は本人の資格などに限定する。",
+      "guard": "記入例・操作説明は採用前に除くが、外部送信はあり得る。引用を検証できない候補は保留。副次業務の技能には親の出典を使い、再抽出しない。",
+      "api": "Worker · extractSkills",
+      "sources": [
+        "ProfilePipeline",
+        "WorkbookBatches",
+        "D:SpecificSkills",
+        "SkillProjection"
+      ],
+      "prompts": [
+        "specific-skills-cell-v11",
+        "specific-skills-context-v7"
+      ]
+    },
+    {
+      "id": "project",
+      "group": "profile",
+      "title": "検索に使う単位を作る",
+      "action": "必要な判定と引用の検査がそろった時点",
+      "input": "有効な原文の版、案件の期間、分類、技能、根拠 ID、許可範囲、協力可否。",
+      "transform": "重複を除いて経験月数を算出。語・分野・根拠を検索用に整える。部署報告は部署活動として扱い、本人の技能は抽出しない。",
+      "save": "catalog の person、experience、departmentActivity、searchUnit。根拠と元の版を保持する。ベクトル DB は使わない。",
+      "view": "案件外の区分も元の資料に残る。協力者検索では利用できる案件に絞る。根拠がある場合は本人未確認でも候補になり得る。",
+      "guard": "検索のたびに元の版・公開状態・権限を再検査する。文書種別で「事例」を選んだだけでは、公開事例にはならない。",
+      "api": "Worker · projection · 検索時に SourceGuard で再検査",
+      "sources": [
+        "ProfilePipeline",
+        "Projections",
+        "D:Retrieval"
+      ],
+      "prompts": []
+    },
+    {
+      "id": "mine",
+      "group": "profile",
+      "title": "自分のスキルを確認・訂正する",
+      "action": "本人が「登録されたスキル」を開く、名前を検索して選ぶ",
+      "input": "自分の experience と specificSkills、引用した原文、期間。検索ボックスに技術名などを入力する。",
+      "transform": "画面で同じ分類・表示名をまとめて絞り込む。項目を選ぶと出典の原文に戻れる。本人の訂正は再取込より優先する。",
+      "save": "閲覧と絞り込みは既存データを読む。訂正の保存時は本人の情報・版が更新され、必要に応じて再分類のジョブを作る。",
+      "view": "本人のマイページ。協力候補画面にはこの原文一覧や個人情報を出さない。",
+      "guard": "「プロフィールを更新」での再読込と、内容を変えて保存した後の再処理は別の操作。再処理では AI 呼び出しが起き得る。",
+      "api": "GET /api/v1/people/{id}/experiences · PATCH /api/v1/people/{id}",
+      "sources": [
+        "A:RecordEndpoints",
+        "Mutations",
+        "ProfilePipeline",
+        "W:workspace.tsx"
+      ],
+      "prompts": []
+    },
+    {
+      "id": "question",
+      "group": "workspace",
+      "title": "相談を登録してルームを作る",
+      "action": "相談者がタイトルと本文を入力し、課題を作成",
+      "input": "課題のタイトル、相談内容と共有範囲。協力者を探す場合の検索の元になる。",
+      "transform": "アプリが課題と活動ルームを作成し、相談者を最初の参加者にする。作成だけで候補検索や依頼は始まらない。",
+      "save": "catalog に challenge。conversations に session。AI 支援の初期値は stopped。",
+      "view": "相談者は自分の活動ルームから次の操作に進む。会話は参加者限定。",
+      "guard": "タイトルや本文は匿名の依頼先にも伝わり得る。匿名表示は自由記述の完全な匿名化を保証しない。",
+      "api": "POST /api/v1/workspace/challenges",
+      "sources": [
+        "Conversations",
+        "AnonymousWorkspaceService",
+        "W:workspace.tsx"
+      ],
+      "prompts": []
+    },
+    {
+      "id": "invite",
+      "group": "workspace",
+      "title": "匿名の候補と一致理由を表示する",
+      "action": "相談者が活動ルームで「AIで匿名の候補を確認」か「登録語で検索」を選ぶ",
+      "input": "AI 検索は相談のタイトル・本文と、許可された案件の作業・要素技術・習得スキルの抜粋を送信。氏名欄・元の Excel・会話は送らない。",
+      "transform": "AI が相談に対応する根拠を選ぶ。アプリが同じ人の技術と作業を案件ごとに照合し、習得スキル・別案件の裏付け、役割・重複を除いた期間で順位付け。登録語検索は外部送信なし。",
+      "save": "catalog の idempotency に候補と相談者・課題の版の対応を保存。識別子は10分間有効。AI 検索の推論は aiRun に記録。",
+      "view": "相談者に最大10人を匿名表示。ラダーは設計担当の記載あり。Blazor は2案件の担当作業と習得スキルから実務で使った可能性が高いと推定。点数や原文は返さない。",
+      "guard": "本人・依頼済み・協力不可・範囲外を除く。依頼時にも権限と出典を再検査。自由記述に個人情報を入れない。",
+      "api": "POST /api/v1/workspace/challenges/{id}/candidate-search　登録語は同階層の GET candidates",
+      "sources": [
+        "AnonymousWorkspaceService.Matching",
+        "AnonymousWorkspaceService.Evidence",
+        "AiService.Invitations",
+        "InvitationMatching",
+        "D:InvitationRanking",
+        "W:workspace.tsx"
+      ],
+      "prompts": [
+        "invitation-match-v2",
+        "invitation-ranking-v2"
+      ]
+    },
+    {
+      "id": "participate",
+      "group": "workspace",
+      "title": "依頼し、承諾を受けて参加する",
+      "action": "相談者が候補を選んで送信し、相手が依頼に回答",
+      "input": "短時間だけ使える候補の識別子、対象ルームと版。承諾・辞退は受信者本人の操作。",
+      "transform": "依頼時に権限、対象、期限、根拠を再確認。承諾後にルームの参加者を更新し、匿名名を割り当てる。",
+      "save": "conversations に participation と session の参加者情報。実名開示の同意は活動ごとに別管理。",
+      "view": "協力者は届いた依頼から参加を選択。会話は参加後に読める。実名の開示には当該ルームの参加者全員の同意が必要。",
+      "guard": "参加済みの人を再び候補に出さない。実名開示に同意しても、事例の公開や分析利用は別に確認する。",
+      "api": "POST /api/v1/workspace/rooms/{id}/invitations · PATCH /api/v1/workspace/invitations/{id}",
+      "sources": [
+        "AnonymousWorkspaceService",
+        "Conversations",
+        "IdentityDisclosureService"
+      ],
+      "prompts": []
+    },
+    {
+      "id": "post",
+      "group": "cases",
+      "title": "発言を保存し、支援の要否を確認する",
+      "action": "活動中のルームで参加者がメッセージを送信",
+      "input": "人の発言、ルーム、送信順と参加者の版。",
+      "transform": "アプリは発言を保存し、Worker に通知する。支援停止中、ルーム終了、上限到達、重複などの条件で自動判定を見送る。",
+      "save": "conversations に message と処理用の job を同時保存。キューには組織・ジョブ・ルームの ID と版を通知する。",
+      "view": "参加者は発言をルームで読める。支援が止まっていても会話はできる。",
+      "guard": "検証画面などから主催者が支援を有効にした場合だけ、後続の自動判定に進む。現在の社員画面には切替ボタンがない。",
+      "api": "POST /api/v1/workspace/rooms/{id}/messages · PATCH /api/v1/workspace/rooms/{id}",
+      "sources": [
+        "Conversations",
+        "ChatAssistanceService",
+        "W:conversations.tsx"
+      ],
+      "prompts": []
+    },
+    {
+      "id": "assist",
+      "group": "cases",
+      "title": "過去の事例が役立つか判定する",
+      "action": "支援が有効で、新しい発言に「教えて」「相談」などが含まれる場合。既定で保存から5秒待つ",
+      "input": "直近の人の発言を最大6件。AI 自身の投稿は含めない。新しい発言と参加者の状態を確認する。",
+      "transform": "モデルが過去の事例を示す必要性を判定。肯定の判定で推定値が0.7以上なら、同じ会話文を使って質問分類と事例検索に進む。",
+      "save": "会話の処理記録に assistanceDecision と実行 ID。モデルの処理は aiRun に残す。",
+      "view": "判定値は内部用。共有できる事例が見つかった場合だけ、参加者に紹介を表示する。該当しない場合は発言を追加しない。",
+      "guard": "挨拶だけの発言や支援の停止中は自動送信しない。「AI下書きを作成」を押したときに行う処理は別。",
+      "api": "Worker · messageCommitted → decide → 検索条件の作成",
+      "sources": [
+        "ChatAssistanceService",
+        "ChatAccess",
+        "NaturalSearchService"
+      ],
+      "prompts": [
+        "chat-assistance-v2"
+      ]
+    },
+    {
+      "id": "suggest",
+      "group": "cases",
+      "title": "全参加者が読める事例を紹介する",
+      "action": "支援の判定を通過し、公開事例が検索対象になったとき",
+      "input": "支援が必要と判断した会話文と、全参加者が読める公開事例の根拠。人の職歴はこの紹介の候補に含めない。",
+      "transform": "工程18〜20と同様に条件を作って事例を絞る。候補があれば AI が順位を決め、アプリが根拠の原文を引用して紹介文を作る。",
+      "save": "検索記録 retrievalRun と aiRun。投稿する場合は message に ai_case と参照元を保持。",
+      "view": "ルームに「AI支援」として参考事例を最大1件投稿。後から出典が読めなくなれば引用表示を制限する。",
+      "guard": "既定は投稿間隔120秒、1ルーム10件、組織全体で1日20件（UTC 基準）。同じ事例、権限が変わった場合、候補なし・判定失敗時は投稿しない。",
+      "api": "Worker · SearchAndConsumeAsync → ai_case",
+      "sources": [
+        "ChatAssistanceService",
+        "ChatAccess",
+        "Conversations",
+        "NaturalSearchService"
+      ],
+      "prompts": [
+        "search-query-v2",
+        "search-rerank-v3"
+      ]
+    },
+    {
+      "id": "draft",
+      "group": "cases",
+      "title": "会話から6項目の下書きを作る",
+      "action": "主催者が解決結果を保存し、「振り返りと事例公開」で「AI下書きを作成」を選ぶ",
+      "input": "当該ルームの人の発言と解決結果。過去の AI 投稿や引用は除外する。支援用の直近6件とは対象が異なる。",
+      "transform": "課題・前提・試したこと・結果・再利用条件・未解決点に要約。項目ごとに参加者の報告、推測、不明を区別し、根拠 ID を検査。",
+      "save": "conversations の knowledgeDraft に下書きと根拠を保持。AI 実行は aiRun に記録。まだ公開事例の検索対象にはならない。",
+      "view": "ルーム内で参加者が内容と根拠を確認する。主催者が必要に応じて編集し、公開範囲を決める。",
+      "guard": "初回生成には結果の保存が必要。ルームの発言通番が90を超える場合は自動的に一部だけを要約せず処理を止める。",
+      "api": "POST /api/v1/workspace/rooms/{id}/knowledge/draft",
+      "sources": [
+        "Knowledge",
+        "AnonymousWorkspaceKnowledge",
+        "W:knowledge.tsx"
+      ],
+      "prompts": [
+        "knowledge-draft-v2"
+      ]
+    },
+    {
+      "id": "consent",
+      "group": "cases",
+      "title": "公開と分析利用の同意を分ける",
+      "action": "参加者が同じ版の要約を確認し、公開承認者が審査",
+      "input": "下書き、選んだ公開範囲、参加者ごとの公開可否と分析利用可否、解決状況・申告値。",
+      "transform": "アプリが参加者と版を突合。全員の公開同意と承認者の承認がそろえば公開処理に進める。分析利用は別の同意を集計する。",
+      "save": "knowledgeDraft の版、同意、承認と利用状態を記録。公開処理をジョブとして追跡。",
+      "view": "参加者が同意状態を確認。公開範囲の社員に見えるのは承認後、分類・検索用データの作成も成功してから。",
+      "guard": "下書きや範囲、申告値を変えると同意と承認を取り直す。実名開示に関する意思は公開同意とは別に確認する。",
+      "api": "POST /api/v1/workspace/rooms/{id}/knowledge/{operation}",
+      "sources": [
+        "Knowledge",
+        "IdentityDisclosureService",
+        "W:knowledge.tsx"
+      ],
+      "prompts": []
+    },
+    {
+      "id": "publish",
+      "group": "cases",
+      "title": "承認された要約を分類し公開する",
+      "action": "公開の承認後、公開処理を実行。失敗時は復旧操作の対象",
+      "input": "承認された同じ版の要約文と分類の質問。元の発言履歴を丸ごと再送する処理はない。",
+      "transform": "モデルが分野や経験に関する判定を返す。アプリが同意・権限・版を照合して検索用の語と根拠を組み立てる。",
+      "save": "catalog の knowledge、classificationResult、searchUnit と aiRun。元の会話・下書きはルーム側に残る。",
+      "view": "許可された範囲内で事例を検索可能にする。支援用の事例候補になる。分析利用には追加の全員同意が必要。",
+      "guard": "分類失敗時は未処理として復旧の対象になる。撤回、権限喪失、版の不一致は再度の利用や閲覧を制限する。",
+      "api": "knowledgePublication · POST /api/v1/workspace/rooms/{id}/knowledge-recovery",
+      "sources": [
+        "Knowledge",
+        "AnonymousWorkspaceKnowledge",
+        "Projections"
+      ],
+      "prompts": [
+        "knowledge-classify-v1"
+      ]
+    },
+    {
+      "id": "browse",
+      "group": "cases",
+      "title": "公開事例をキーワードで探す",
+      "action": "社員が「事例・ナレッジ」を開くか、「事例を探す」を選ぶ",
+      "input": "検索語と閲覧権限。照合先は公開済みで有効な knowledge の検索単位。",
+      "transform": "入力を語に分解し、正規化した語のいずれかが登録語に一致する事例を取り出す。空欄の一覧も同じ閲覧条件を使う。",
+      "save": "既存の searchUnit と knowledge を読み、公開版ごとの匿名の参照 ID を管理する。検索語を OpenAI に送らない。",
+      "view": "公開範囲内の社員が一覧からタイトルや6項目と根拠の区別を読む。1回の一覧は最大100件。",
+      "guard": "一覧でも詳細でも同意・範囲・公開版を確認。元の会話や本人の職歴を開くことはできない。自然文の意味による並べ替えは行わない。",
+      "api": "GET /api/v1/workspace/knowledge?query=… · GET /api/v1/workspace/knowledge/{id}",
+      "sources": [
+        "AnonymousWorkspaceKnowledge",
+        "Projections",
+        "W:workspace.tsx"
+      ],
+      "prompts": []
+    },
+    {
+      "id": "direct",
+      "group": "search",
+      "title": "手動条件だけで一次検索する",
+      "action": "検証者が分野や語句を指定し、従来の一次検索を実行",
+      "input": "分野、経験を示す判定、語句などの検索条件。検索先は権限のある searchUnit。",
+      "transform": "アプリが条件に一致する単位を抽出し、利用権限と元の情報を確認して同じ人物や資料をまとめる。",
+      "save": "保存した検索単位を読む。AI の分類・再順位付けや v2 の検索履歴作成を行わない。",
+      "view": "検証者が一次候補と一致した経路を確認。活動ルームの匿名候補とは返す情報が異なる。",
+      "guard": "Demo 以外ではこの入口に operator、検索に member が必要。社員の匿名候補 API とは別に制限される。",
+      "api": "POST /api/search",
+      "sources": [
+        "A:Program",
+        "A:WorkspaceIsolation",
+        "Catalog",
+        "D:Retrieval"
+      ],
+      "prompts": []
+    },
+    {
+      "id": "conditions",
+      "group": "search",
+      "title": "自然文から検索条件を作る",
+      "action": "検証者が validation.html で条件への変換を依頼、または検索条件を指定せずに自然文で検索",
+      "input": "検索文と分類の選択肢。運用者が単独で検索するときには、閲覧できる承認済みの技能辞書の定義・別名なども条件により付ける。",
+      "transform": "モデルが分野と経験を判定し、アプリが語句を抽出する。既定は分野の推定値0.1以上を最大3件、経験の肯定判定0.5以上。",
+      "save": "aiRun に変換履歴。条件を画面に返し、検索実行時は retrievalRun に採用した条件を保存。",
+      "view": "検証者が条件を確認・変更できる。分類不能や設定不備なら手動で条件を決める。会話支援では共有辞書を付けない。",
+      "guard": "辞書の対象が50件を超えるとこの辞書付き変換を中止。条件を渡した v2 検索ではこの工程を省いても後段の再順位付けは残る。",
+      "api": "POST /api/v2/search/conditions · POST /api/v2/search",
+      "sources": [
+        "NaturalSearchService",
+        "SearchClassification",
+        "D:NaturalSearch",
+        "A:SearchEndpoints"
+      ],
+      "prompts": [
+        "search-query-v2",
+        "search-query-skills-v1"
+      ]
+    },
+    {
+      "id": "retrieve",
+      "group": "search",
+      "title": "検索単位から候補を絞る",
+      "action": "検索条件が確定したら、再順位付けの前にアプリが実行",
+      "input": "分野・経験を示す判定・正規化語・具体的な技能・辞書の対応。対象と権限に応じて人、部署活動、事例を読む。",
+      "transform": "既定で資料側の分野は0.2以上、経験判定は0.5以上。語句などの一致も使って統合し、人と人以外を各最大10件に絞る。",
+      "save": "候補は処理中のメモリに保持し、検索完了時の retrievalRun に照合した経路・版・件数などを記録する。",
+      "view": "検証画面の自然文検索では、この後に選ばれた候補を表示。会話支援では全参加者が読める事例に限定する。",
+      "guard": "撤回・範囲外・利用不可の情報や通常検索での架空人物は除外。一次候補が0件なら再順位付けの呼び出しはない。",
+      "api": "POST /api/v2/search · Retriever.Search",
+      "sources": [
+        "NaturalSearchService",
+        "D:NaturalSearch",
+        "D:Retrieval",
+        "Projections"
+      ],
+      "prompts": []
+    },
+    {
+      "id": "rerank",
+      "group": "search",
+      "title": "候補の順位を決めて原文を添える",
+      "action": "自然文検索で権限を確認した候補が残ったとき",
+      "input": "質問文、候補ごとに代表の検索単位、根拠 ID と本文、役割や期間など。根拠の既定枠は候補あたり UTF-8 で1,200バイト。必要ならさらに縮める。",
+      "transform": "モデルは適切な候補と根拠を ID の順序で返す。アプリが ID の組と現在の原文を再照合し、送った範囲から引用を作る。",
+      "save": "aiRun と retrievalRun。条件・候補の版・選ばれた順序や実行状態を保持。検索条件に入力由来の語が残り得る。",
+      "view": "検索した本人が順位と根拠を確認。履歴 API も実行者の権限で制限。会話支援はその中から共有できる事例を選ぶ。",
+      "guard": "不正な根拠・出典の失効・再順位付け失敗時は検証できない候補を表示しない。失敗と該当なしを区別する。",
+      "api": "POST /api/v2/search · GET /api/v2/retrieval-runs/{id}",
+      "sources": [
+        "NaturalSearchService",
+        "SearchRerankBudget",
+        "AiCodecs",
+        "A:SearchEndpoints"
+      ],
+      "prompts": [
+        "search-rerank-v3"
+      ]
+    },
+    {
+      "id": "analysis",
+      "group": "governance",
+      "title": "同意済みの事例から事業仮説を作る",
+      "action": "分析担当者がマイページで「許可済み課題の分析」を実行",
+      "input": "締切時点で公開中かつ参加者全員が同じ版の分析利用に同意した要約。送るのは対象グループの事例 ID・版・要約文。",
+      "transform": "アプリが課題やルームの重複を除き、関連する事例をまとめる。モデルが対象者・課題・価値仮説・反証材料・次の顧客確認と根拠を返す。",
+      "save": "catalog の job（businessAnalysis）に対象の版、結果と状態。AI 実行と使用量を aiRun に保持する。",
+      "view": "分析を実行した本人が、許可された根拠に戻って内容を検討できる。一般社員が事例検索でこの仮説を読む機能はない。",
+      "guard": "既定では独立課題3件以上、2部署以上、部署情報に欠落なしのグループだけを送る。元の会話は送らない。共通課題を確認できなければ仮説を採用しない。",
+      "api": "POST /api/v1/business-analysis",
+      "sources": [
+        "BusinessAnalysisService",
+        "BusinessAnalysisLiveDrafter",
+        "BusinessAnalysisLiveRuntime",
+        "A:BusinessAnalysisEndpoints"
+      ],
+      "prompts": [
+        "business-hypothesis-v3"
+      ]
+    },
+    {
+      "id": "decision",
+      "group": "governance",
+      "title": "集計を確認して人が判断する",
+      "action": "分析結果を開き、参照元の確認や判断の保存を行う",
+      "input": "分析対象の課題、確認された主部署、申告された工数や発生回数・解決状況、根拠の版。",
+      "transform": "アプリが集計値を算出し、要約の参照権を再確認。仮説を生成する件数の基準はデモ用の設定で、市場性を検証する基準とは異なる。",
+      "save": "対象の分析ジョブと判断を保存。参照元を開く際にも公開・同意の状態を確認。",
+      "view": "実行した分析担当者が仮説を採るか保留するかを判断できる。一般の閲覧者が事例検索から判定を開くことはできない。",
+      "guard": "要約の撤回・同意の変更・版の更新などで、古い結果や根拠が利用できなくなる。",
+      "api": "GET /api/v1/business-analysis/{runId} · PATCH /api/v1/business-analysis/{runId}/decision",
+      "sources": [
+        "BusinessAnalysisService",
+        "BusinessAnalysisCommands",
+        "A:BusinessAnalysisEndpoints"
+      ],
+      "prompts": []
+    },
+    {
+      "id": "dictionary",
+      "group": "governance",
+      "title": "技能候補を承認済み辞書と照合する",
+      "action": "運用者が skill-dictionary.html で候補を収集し、照合の提案を明示的に依頼",
+      "input": "表示権限のある技能候補の原文と根拠、有効な技能の名称・定義・境界・別名。辞書の版と権限を固定する。",
+      "transform": "モデルが対応する技能、該当なし、判断不能の選択肢を比較。アプリは選択肢と確率、出典、辞書の版を検査する。",
+      "save": "catalog の skillCandidate、skillMatchProposal と aiRun に、候補、提案、比較の条件や版を記録。",
+      "view": "提案を依頼した運用者が内容を確認する。閲覧できない個人の職歴に運用権限だけでアクセスはできない。",
+      "guard": "対象なし・同じ条件で処理済みなどでは再送を省ける。AI の提案だけで辞書や人物の実務経験は確定しない。",
+      "api": "POST /api/v1/skill-candidates/collect · POST /api/v1/skill-candidates/{id}/suggest",
+      "sources": [
+        "SkillSemanticService",
+        "SkillChoiceWire",
+        "D:SkillChoiceMatching",
+        "SkillDictionaryService"
+      ],
+      "prompts": [
+        "skill-catalogue-choice-v3"
+      ]
+    },
+    {
+      "id": "review",
+      "group": "governance",
+      "title": "人が辞書を更新し、辞書で検索する",
+      "action": "運用者が提案を確認し、反映や保留を決める。承認した技能を選んで検索",
+      "input": "候補、辞書の現在の版、承認する名前・別名・対応、検索したい技能と経験条件。",
+      "transform": "アプリが出典の現状を確認して審査を記録。検索は辞書の版と承認済みの対応関係を使う。",
+      "save": "catalog の skillDictionaryReview、skillDictionaryVersion、skillDictionaryHead と候補の状態。",
+      "view": "運用者は技能辞書の検索で参照可能な一致箇所を確認できる。検証用の自然文検索でも条件により承認済み辞書を使う。",
+      "guard": "辞書への登録と本人の担当業務の確認は別。skill-demo.html の専用セッションは外部 AI を呼ばず、メモリ上で1時間だけデータを扱う。",
+      "api": "POST /api/v1/skill-candidates/{id}/review · POST /api/v1/skill-dictionary/search",
+      "sources": [
+        "SkillDictionaryService",
+        "SkillDictionarySearch",
+        "SkillDemoSessions",
+        "A:SkillDictionaryEndpoints"
+      ],
+      "prompts": []
+    },
+    {
+      "id": "synthetic",
+      "group": "evaluation",
+      "title": "架空人物を隔離して取込・再抽出を試す",
+      "action": "管理する運用者が test-profiles.html で検証用の文書を明示的に登録・再抽出",
+      "input": "運用者本人にひも付く架空人物のダミー資料。通常の社員プロフィールとは区別して扱う。",
+      "transform": "検証専用の制限の下で構造化・分類・技能抽出を行う。Excel の初回取込は構造化1回、最大3区分、最大2案件の別枠。",
+      "save": "catalog に syntheticTest の印を持つ人物と関連する文書・根拠・検索単位。再抽出は新しい世代に処理を記録。",
+      "view": "管理者本人がテスト人物専用の条件検索で確認する。専用検索そのものは AI を呼ばない。",
+      "guard": "一般の協力候補や通常の検索には出さない。通常の Excel 分割処理とは上限が異なる。再試行時は対象と予定の処理量を確認する。",
+      "api": "POST /api/v1/admin/test-people/{id}/documents · POST /api/v1/admin/test-people/search",
+      "sources": [
+        "SyntheticTestProfiles",
+        "SyntheticImportBudget",
+        "ReextractionGenerations",
+        "A:SyntheticTestEndpoints"
+      ],
+      "prompts": [
+        "workbook-context-v3",
+        "profile-v1",
+        "specific-skills-cell-v11"
+      ]
+    },
+    {
+      "id": "eval",
+      "group": "evaluation",
+      "title": "分類と順位の評価を別に実行する",
+      "action": "開発・評価担当者がダミー入力を用意し、送信を伴う評価を明示的に実行",
+      "input": "評価専用の質問、架空の案件や選択肢、候補と根拠。Python の評価用設定と .NET の評価定義はローカル版と同じモデル名を指定。",
+      "transform": "評価用にリクエストを組み立て、送信する実行では出力を検査。保存済み応答を再採点するだけの実行もある。",
+      "save": "評価コマンドで指定した実験用ファイルや結果レポート。通常のプロフィールや公開事例には反映しない。",
+      "view": "評価担当者が候補の順位、分類や根拠との対応を比較する。社員向けの検索結果からこの評価記録は閲覧できない。",
+      "guard": "再生、採点、グラフ作成は新しい AI 呼び出しを伴わない。旧モデル名は過去の実験を識別する用途にも残る。",
+      "api": "scripts/openai_evaluation.py · Dse.Evaluation",
+      "sources": [
+        "F:scripts/openai_evaluation.py",
+        "F:scripts/jev_evaluation.py",
+        "F:scripts/llm_rerank_evaluation.py",
+        "F:src/Dse.Evaluation/JevEvaluation.cs"
+      ],
+      "prompts": [
+        "openai-evaluation-v1"
+      ]
+    },
+    {
+      "id": "smoke",
+      "group": "evaluation",
+      "title": "別環境の接続試験・評価を実行する",
+      "action": "運用担当者が Azure 接続や評価環境を準備し、対象のコマンドを明示的に実行",
+      "input": "試験用の短い架空文、検証データ、検索用の質問と根拠など。実行モードごとに利用する内容が異なる。",
+      "transform": "接続試験や評価で分類・構造化・再順位付けなどを検査。Live には対象の環境と送信許可、モデル設定などの検査がある。",
+      "save": "試験用のストレージ、実行記録・評価レポート。ローカル登録済みの Excel 第12版の35回とは別に扱う。",
+      "view": "運用・評価担当者がテスト結果を確認。今回、この経路のデプロイや接続試験は実行していない。",
+      "guard": "ローカルのモデル別名をそのまま Azure で使える前提は置かない。サーバーは対象環境で日付付きモデル ID を要求する。",
+      "api": "Dse.Infrastructure / AiSmoke · Dse.ProductionEvaluation",
+      "sources": [
+        "AiSmoke",
+        "ChatSmoke",
+        "AiOptions",
+        "F:src/Dse.ProductionEvaluation/Program.cs"
+      ],
+      "override": "OpenAI · 環境別の固定 ID",
+      "prompts": [
+        "smoke-v1",
+        "profile-v1",
+        "search-rerank-v3"
+      ]
+    }
+  ],
+  "sample": {
+    "version": 12,
+    "sourceDate": "2026-12-27",
+    "sheets": 3,
+    "evidence": 353,
+    "sections": [
+      "context",
+      "context",
+      "context",
+      "project",
+      "project",
+      "context",
+      "project",
+      "project",
+      "project",
+      "context",
+      "project",
+      "project",
+      "context",
+      "context"
+    ],
+    "months": 65,
+    "seconds": 230,
+    "phases": [
+      {
+        "label": "構造化",
+        "id": "structure",
+        "prompt": "workbook-batch-v3",
+        "counts": [
+          70,
+          71,
+          51,
+          53,
+          37,
+          24,
+          47
+        ],
+        "input": 25505,
+        "output": 2922
+      },
+      {
+        "label": "分野の分類",
+        "id": "classify",
+        "prompt": "workbook-domain-v2",
+        "counts": [
+          70,
+          71,
+          25,
+          15,
+          11,
+          9,
+          14,
+          15,
+          15,
+          8,
+          15,
+          14,
+          24,
+          47
+        ],
+        "input": 24365,
+        "output": 1977
+      },
+      {
+        "label": "技能の抽出",
+        "id": "skills",
+        "prompt": "specific-skills-cell-v11",
+        "counts": [
+          70,
+          71,
+          25,
+          15,
+          11,
+          9,
+          14,
+          15,
+          15,
+          8,
+          15,
+          14,
+          24,
+          47
+        ],
+        "input": 25708,
+        "output": 21538
+      }
+    ],
+    "skills": [
+      [
+        "要素技術",
+        102,
+        77
+      ],
+      [
+        "実務経験",
+        53,
+        45
+      ],
+      [
+        "知識・学習",
+        10,
+        10
+      ],
+      [
+        "資格",
+        3,
+        3
+      ]
+    ],
+    "rejected": 4,
+    "queries": [
+      [
+        "ラダーの書き方",
+        "ラダー",
+        "1案件で担当作業と技術名が一致",
+        "実務経験 ＋ 要素技術",
+        "1人",
+        "実務の根拠と技術欄の両方がある。"
+      ],
+      [
+        "Blazorの使いかた",
+        "blazor",
+        "2案件で技術名が一致",
+        "要素技術 · 実務経験は未確認",
+        "1人",
+        "登録語での一致は技術名のみ。AI 検索では2案件の作業と習得スキルも照合し、実務で使った可能性が高いと推定。"
+      ]
+    ]
+  },
+  "history": {
+    "updated": "2026-12-27 22:02 JST",
+    "models": [
+      {
+        "id": "gpt-6-luna",
+        "label": "現設定",
+        "counts": [
+          14,
+          21,
+          21,
+          0
+        ],
+        "failed": 1
+      },
+      {
+        "id": "gpt-5.4-mini-2026-03-17",
+        "label": "旧設定",
+        "counts": [
+          72,
+          144,
+          145,
+          2
+        ],
+        "failed": 7
+      }
+    ],
+    "replay": [
+      35,
+      59,
+      55,
+      0
+    ],
+    "facts": [
+      [
+        "本人の登録資料",
+        "第12版の根拠は353件。検索単位14件中、協力者検索に使えるのは7案件。本人の確認状態は14区分とも未確認です。",
+        "project"
+      ],
+      [
+        "会話支援",
+        "保存された5ルームはすべて支援停止中。ラダー・Blazor の2ルームは協力者がそれぞれ1人参加済みです。",
+        "assist"
+      ],
+      [
+        "公開事例の検索",
+        "社員向け公開の形式 knowledge-v1 を持つ事例は0件。検索の見本1件と分析用の見本3件は、この事例一覧には出ません。",
+        "browse"
+      ],
+      [
+        "分析・辞書・下書き",
+        "分析用の見本3件に検索用の索引はありません。事業分析、技能の辞書照合提案、AI 下書き生成の実行記録はこの保存先にはありません。",
+        "analysis"
+      ]
+    ]
+  }
+}

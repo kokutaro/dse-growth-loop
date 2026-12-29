@@ -2,6 +2,81 @@
 
 社内の課題を、経験のある人と過去の知見につなぎ、解決の過程を次の課題解決と事業仮説へ還元する仕組み。
 
+**[AI とデータの流れ](docs/diagrams/ai-guide.html)** では、画面ごとの入力、OpenAI に送る情報、保存先、検索・閲覧の条件を追える。[PDF 版](docs/diagrams/ai-guide.pdf) と [登録済み Excel の実例](docs/diagrams/ai-guide.example.1440.light.png) もアプリを起動せずに読める。
+
+**[匿名の協力者検索の仕組みと実測](docs/diagrams/anonymous-matching.html)** では、ラダーと Blazor の相談者画面を見比べ、根拠の組み合わせ、役割、期間を変えて順位を試せる。[PDF 版](docs/diagrams/anonymous-matching.pdf) と [修正後の OpenAI への実送信14回の記録](docs/validation-results/20261228-anonymous-matching/multi-evidence.md) も参照。
+
+## ローカルですぐに試す
+
+.NET SDK 10.0.400、Node.js 24.13.0 以降、Python 3 を用意する。**OpenAI API を使う場合は有料**。リポジトリ直下の Git 管理外の `.env` に `OPENAI_API_KEY` を設定する。環境変数に設定済みならそちらが優先される。
+
+```sh
+python3 scripts/run-local.py --openai
+```
+
+[検索画面](http://127.0.0.1:5190/validation.html)で「営業案件の引き継ぎを改善したい。経験者と参考事例を探しています。」と入力し、**相談候補を探す** を押す。候補と引用元を確認できる。[社員ワークスペース](http://127.0.0.1:5190/) も同じサーバーで開ける。
+
+- `--openai` を付けると、質問や権限を確認した根拠などを OpenAI API の `gpt-6-luna` に送る。ダミーデータだけを使う。累積費用は OpenAI 側で管理する。アプリ側の累積予算台帳はこの起動方法では無効。
+- 無料の動作確認は `python3 scripts/run-local.py`。キーは不要で外部 AI を呼び出さない。起動時に必要に応じて npm 依存関係を導入し、UI と API をビルドする。Azure 接続や Docker は不要。
+- 終了は `Ctrl+C`。ポートを変更するには `--port 5191` を追加する。ダミーデータの保存先は `.artifacts/local-openai` と `.artifacts/local-mock` に分かれる。
+
+### Tailscale 経由で iPhone から試す
+
+Mac と iPhone で同じ利用者の Tailscale に接続し、リポジトリ直下で次を実行する。
+
+```sh
+python3 scripts/run-local.py --openai --tailscale --port 49172
+```
+
+Mac を起動したまま、[Tailscale Serve](https://tailscale.com/docs/features/tailscale-serve) が表示する `https://…ts.net/` を iPhone の Safari で開く。`49172` は Mac 内部のポートで、Safari では指定しない。端末の所有者と同じ Tailscale ログインでアクセスする。デモの役割は画面下で切り替えられる。
+
+- 通常は HTTPS の 443 番を使う。使用中の場合は既存の設定を残して起動を中止する。終了は `Ctrl+C`。ほかのポートの資料はそのまま利用できる。
+- 保存先は `.artifacts/tailnet-openai`。無料で試す場合は `--openai` を外すと `.artifacts/tailnet-mock` を使う。通常のローカル環境からの自動コピーや同期は行わない。初回はこの環境でダミーのスキルと相談を登録する。
+- [機械設計の M01・M02 と電子技術の E01・E02](docs/validation-results/20261229-engineering-matching/results.md) を使う場合は、起動時に `--engineers` を加える。マイページ上部の「ローカル検証の役割」で4人を切り替えられる。新しい保存先では、各人を選んで対応する Excel を「職歴・スキル」として1冊ずつ登録する。起動時に用意するのは架空の協力者の登録枠だけで、既存の経歴を上書きせず、AI 解析も自動実行しない。再起動後も同じ保存先とオプションで確認できる。
+- 相談者が活動ルームの URL の末尾に `/candidates` を付けて開くと、候補検索のボタンまで移動する。リンクを開くだけでは AI 検索も参加依頼も実行しない。
+
+### 機械設計2人と電子技術2人だけで試す
+
+[実測した4問の順位と匿名画面](docs/validation-results/20261229-engineering-matching/results.md)と[スキルシート・結果の閲覧ページ](outputs/01a2b5e1-3629-7441-ab42-4dfb1c76f47b/index.html#matching/vibration)は、再検索せずに確認できる。
+
+Mac の再起動後などに**閲覧ページだけ**を起動するには、次を実行する。iPhone からは同じ Tailscale アカウントで `https://…ts.net:9443/#matching/vibration` を開く。閲覧用 HTML、Excel 4冊、ZIP の6ファイルを配信する。API キーは不要。起動中のページはそのまま使える。
+
+```sh
+python3 scripts/preview-engineering.py
+```
+
+実際のアプリから**新たに照合**する場合は、別のターミナルで次を実行する。OpenAI API の呼び出しには料金がかかる。
+
+```sh
+python3 scripts/run-local.py --openai --engineers-only --tailscale --port 49174
+```
+
+同じ Tailscale アカウントの iPhone で `https://…ts.net:9444/` を開く。通常版とは別の `.artifacts/tailnet-engineers-openai` を使い、相談者と4人だけを用意する。標準のデモ案件は入らない。通常版と同時に動かす場合は Mac 側のポートも分ける。既に起動中なら重ねて起動する必要はない。
+
+新しい保存先には通常版のデータを自動転送しない。マイページで4人を切り替えて、[ダミーのExcel一式](outputs/01a2b5e1-3629-7441-ab42-4dfb1c76f47b/engineering-skills.zip)を展開し、対応するファイルを各人に登録する。登録済みの場合は再取込不要。`--tailscale` を外すと `http://127.0.0.1:49174/` で `.artifacts/local-engineers-openai` を使う。`--openai` を外すと末尾が `-mock` の別の保存先で無料の動作確認ができる。`--engineers` と `--engineers-only` は同時に指定できない。
+
+### 活動ルームで協力者を探す
+
+[通常版35案件と4人限定28案件の検証結果](outputs/01a2b5e1-3629-7441-ab42-4dfb1c76f47b/index.html#matching/enclosure)では、全8問の順位、点数の内訳、Excel の該当案件と実際の匿名画面を確認できる。ダウンロードした HTML はブラウザで開ける。閲覧だけで API 料金は発生しない。「アプリでこの相談を開く」は、同じ題名の活動ルームがある検証環境で利用する。[検証手順と測定結果](docs/validation-results/20261229-engineering-matching/results.md)も参照。
+
+協力者のスキルを登録した後、[社員ワークスペース](http://127.0.0.1:5190/) で相談者に切り替えて新しい相談を作る。活動ルームで「匿名で協力を依頼する」を開く。すでに依頼した人や参加済みの人は候補に出ない。
+
+- 「AIで匿名の候補を確認」を押すと、相談文と照合可能な案件の作業・技術・習得スキルの抜粋を OpenAI に送る。技術と担当作業の対応、習得スキルや別案件での裏付け、役割、重複を除いた案件期間をもとに、匿名で最大10人を表示する。技術欄のみの一致では実務での使用は未確認と表示する。
+- 「登録語で検索」は外部送信なし。Mock では同じ検索を「匿名の候補を確認」から使う。どちらも、相手を選んで参加依頼を送るまで通知されない。
+
+### Excel の職歴・スキルを試す
+
+1. [マイページ](http://127.0.0.1:5190/#profile)の「文書を取り込む」で登録先を確認し、文書名を入力する。「職歴・スキル」を選び、[3シートの架空職歴表](web/tests/fixtures/internal-resume.xlsx)または[35シート・140件の分割試験用 Excel](web/tests/fixtures/workbook-35-sheets.xlsx)をアップロードする。
+2. 通常の Excel は、根拠が100件を超えるか、区切りを含む本文が8,000文字を超えると自動分割する。1回の入力は最大100件で、分割数も案件数も20件を超えて処理できる。Live では分割数や案件数に応じて複数回の API 利用料が発生する。
+3. 「構造化済みの根拠」で進捗を確認する。総件数に達した後も分類・技能抽出が続く。ローカルでは全件の検証後に結果をまとめて公開する。「検索投影済み」と照合完了を確認して「登録されたスキルを見る」を押す。
+4. 取込時と同じ役割でマイページを開くと、保存済みの候補を自動で読み込む。「要素技術」には資料に列挙された言語やツール、「実務経験」には担当した業務の候補を表示する。実務経験は短い名称で表示し、名前を選ぶと記載ごとの原文と期間を確認できる。検索欄では種類をまたいで原文の表現と AI の名称案を検索できる。記入例の行や案件外の説明文はスキル一覧に含めない。閲覧や絞り込みに追加の OpenAI API 呼び出しは発生しない。
+
+[35シートの実 API 検証](docs/validation-results/20261227-openai-local/workbook-large.md)では、構造化・分類・技能抽出を各35回実行した。結果の閲覧だけなら再送は不要。
+
+**以前の上限で送信前に保留された資料**は、登録時と同じ起動モードで「資料一覧を更新」から開き、「構造化・分類を再実行」を押す。再アップロードは不要。旧版ですでに送信した記録があると、重複送信を防ぐために確認待ちになる場合がある。
+
+[分割の条件・上限と再実行の手順](docs/full-workbook-ingestion.md)と[検証用の Word・Excel と各 AI 機能の実行結果](docs/validation-results/20261227-openai-local/results.md)を参照。
+
 ## 設計資料
 
 - [手動ダミー部署正本と同意失効](docs/organization-authority.md)：発生時の主部署、通常異動、退職・認可変更・復元後の再確認。
@@ -24,7 +99,7 @@
 
 社内職務経歴表はGoogle SheetsからXLSXへ書き出し、既存の本人アップロードで取り込む。[Excel全テキスト取込の手順と確認範囲](docs/full-workbook-ingestion.md)を参照。直接URL取込や未確認AIラベルの正解承認は行わない。
 
-## ローカル起動
+## Aspire での開発起動（Mock）
 
 .NET SDK 10.0.400、Node.js 24.13.0以降、Python 3を使用する。ダミーデータでの起動にAzure接続やAPIキーは不要。
 
@@ -39,7 +114,7 @@ UIは `http://localhost:5173`。新しい課題・協力ワークスペースを
 個別起動や接続先設定には `.env` を使える。既存の環境変数が優先される。
 
 ```sh
-cp .env.example .env
+test -f .env || cp .env.example .env
 python3 scripts/run-env.py -- dotnet run --project src/Dse.Api --no-launch-profile
 # 別ターミナル
 npm --prefix web run dev
@@ -47,9 +122,9 @@ npm --prefix web run dev
 
 ## Azure配置
 
-RGは **`dse-growth-loop-rg`** 固定。[Azure展開手順](docs/deployment.md)を参照。APIはHTTP起動の最小0／最大1、WorkerはQueue消費を明示opt-inし、手動seed／フェンス回復／通知回復を提供する。ビルドはローカル既定で、有料操作には承認予算と明示フラグが必要。[費用ガードとAI上限契約](docs/development-cost-controls.md)を参照。実際のAzure展開・有料API呼出しはまだ実施していない。
+RGは **`dse-growth-loop-rg`** 固定。[Azure展開手順](docs/deployment.md)を参照。APIはHTTP起動の最小0／最大1、WorkerはQueue消費を明示opt-inし、手動seed／フェンス回復／通知回復を提供する。ビルドはローカル既定で、有料操作には承認予算と明示フラグが必要。[費用ガードとAI上限契約](docs/development-cost-controls.md)を参照。OpenAI への移行後は Azure に未展開。Live 構成では Key Vault の固定版からサーバーへキーを渡す。
 
-[Azure接続検証](docs/azure-validation.md)では、読み取り専用の事前点検とレプリカ記録、許可ユーザー1名の配置ガード、件数承認付きのJev Choice/Noul・Foundry構造化/再順位付けスモーク、復旧・image復帰・停止の手順を提供する。承認後にAzureの主要接続、3推論試行、API/Workerの0→1→0、通知再送、検証後停止を実測した。[実環境結果](docs/validation-results/20261001-issue-9-live/results.md)を参照。認証拒否ケース・MIの残りの範囲・プローブ原因確定・請求照合が残るためIssue全体は未完了。
+[Azure接続検証](docs/azure-validation.md)では、読み取り専用の事前点検とレプリカ記録、許可ユーザー1名の配置ガード、件数承認付きのOpenAI 分類・構造化・再順位付けの接続テスト、復旧・image復帰・停止の手順を提供する。移行前にAzureの主要接続、3推論試行、API/Workerの0→1→0、通知再送、検証後停止を実測した。[実環境結果](docs/validation-results/20261001-issue-9-live/results.md)を参照。認証拒否ケース・MIの残りの範囲・プローブ原因確定・請求照合が残るためIssue全体は未完了。
 
 ## 検証
 
@@ -77,11 +152,11 @@ Bicep検証にはAzure CLIとBicep CLIが必要。E2E時は5173/5180ポートを
 
 ## 今回の前提
 
-数名へのコンセプト説明・デモを目的とする。入力はすべてダミーデータ。Azure上に専用UIを構築し、Microsoft FoundryとJevを利用する案。実データを使う限定パイロットとは区別する。
+数名へのコンセプト説明・デモを目的とする。入力はすべてダミーデータ。Live での AI 処理は OpenAI API に統一した。実データを使う限定パイロットとは区別する。
 
 ## 採用する検証構成
 
-原本をBlobへ保管し、機械抽出した文章をJevで分類する。Choiceの最上位だけでなく`probabilities`を保持し、Noulによる経験有無判定も補助的に加える。Cosmos DB for NoSQL Serverlessの属性索引で広く候補を検索し、Foundry上のLLMが職歴・事例の根拠を読んで再順位付けする。
+Azure 構成では原本を Blob に保管し、機械抽出した文章を OpenAI で構造化・分類する。Choice は全選択肢の推定値、Noul は経験有無などの推定値を返す。Cosmos DB for NoSQL Serverless の属性索引で候補を取得し、OpenAI が候補と根拠の ID を選んで順序を付ける。引用文はサーバーが原文から取り出す。モデルや出力検証は [AI アダプター](docs/ai-adapters.md) を参照。
 
 AI Search、PostgreSQL、埋め込み・ベクトル検索は初期構成から外す。`confidence`は分類分布全体の補助情報であり、各分類の`probability`とは区別する。非同期通知はAzure Queue Storageを用いる提案とし、DBの常時巡回を避ける。
 
@@ -99,7 +174,9 @@ Issue #30では混在結果を人物・事例別に表示するローカル改�
 
 解決評価・根拠付き要約レビュー・公開知識の検索と撤回は[知識公開手順](docs/knowledge-publication.md)を参照してください。ローカルダミーでは架空人物01が参加publisherです。実運用の公開責任者・尺度・分析方針は暫定のままです。
 
-検索比較の実行・承認条件は[Issue #14の比較手順](docs/retrieval-experiments.md)を参照。[実JEV分類と語一致の比較結果](docs/validation-results/20261003-issue-14-jev/results.md)と、ラベル承認後の[追加20問による再評価](docs/validation-results/20261003-issue-14-jev-v2/results.md)を追加した。[Luna6の実再順位付け](docs/validation-results/20261003-issue-14-luna6/results.md)では最終HitRate@5が19/20、正解なしの誤推薦0/4。[評価グラフ](docs/validation-results/20261003-issue-14-luna6/figures.md)で品質・順位安定性・費用を確認できる。合成fixture・実AI応答の測定・未測定の検索全体SLOを区別する。
+## 移行前の検索評価記録
+
+以下の数値と予算は旧構成の記録であり、現行モデルの品質・費用は別途評価する。検索比較の実行・承認条件は[Issue #14の比較手順](docs/retrieval-experiments.md)を参照。[実JEV分類と語一致の比較結果](docs/validation-results/20261003-issue-14-jev/results.md)と、ラベル承認後の[追加20問による再評価](docs/validation-results/20261003-issue-14-jev-v2/results.md)を追加した。[Luna6の実再順位付け](docs/validation-results/20261003-issue-14-luna6/results.md)では最終HitRate@5が19/20、正解なしの誤推薦0/4。[評価グラフ](docs/validation-results/20261003-issue-14-luna6/figures.md)で品質・順位安定性・費用を確認できる。合成fixture・実AI応答の測定・未測定の検索全体SLOを区別する。
 
 実Cosmosの投影RU・少量利用の費用推計は[検証結果](docs/validation-results/20261003-issue-14-cosmos/results.md)を参照。追加AI呼出しなしで既存候補との一致を確認した。
 

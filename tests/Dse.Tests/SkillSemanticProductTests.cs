@@ -44,7 +44,7 @@ public sealed class SkillSemanticProductTests
  {
   var(f,c,d)=await Setup();var config=SkillSemanticTestRuntime.Config();var wire=new SkillSemanticTestRuntime.Wire();
   if(mode=="stopped")config["AiUsage:Stopped"]="true";
-  if(mode=="budget"){config["AiUsage:AccountingMode"]="Ledger";config["AiUsage:DailyTokenLimit"]="1";config["AiUsage:DailyCallLimit"]="1";config["AiUsage:DailyEstimatedJpyLimit"]="1";config["AiUsage:UsdToJpy"]="150";config["AiUsage:PriceVersion"]="test-v1";config["Jev:InputUsdPerMillion"]="0.042";config["Jev:OutputUsdPerMillion"]="0";}
+  if(mode=="budget"){config["AiUsage:AccountingMode"]="Ledger";config["AiUsage:DailyTokenLimit"]="1";config["AiUsage:DailyCallLimit"]="1";config["AiUsage:DailyEstimatedJpyLimit"]="1";config["AiUsage:UsdToJpy"]="150";config["AiUsage:PriceVersion"]="test-v1";config["OpenAI:InputUsdPerMillion"]="0.042";config["OpenAI:OutputUsdPerMillion"]="1";}
   if(mode=="busy"){var gate=RecordJson.New("aiUsageGate","system-ai-gate","demo",A.PrincipalId,["demo"],DateTimeOffset.UtcNow);gate["active"]=RecordJson.Array(["other-pending"]);gate["blocked"]=false;await f.Store.CommitAsync(RecordPartition.Catalog("demo"),[RecordWrite.Create(gate)],default);}
   using var ai=SkillSemanticTestRuntime.Ai(f,config,wire);var s=new SkillDictionaryService(f.Repo,f.Fence,new(f.Repo,TimeProvider.System),TimeProvider.System,()=>ai);var r=await Suggest(s,c,d);
   Assert.Equal("requires_review",r.Text("outcome"));Assert.Equal("AI_"+mode.ToUpperInvariant(),r.Text("reason"));Assert.Equal(0,wire.Calls);

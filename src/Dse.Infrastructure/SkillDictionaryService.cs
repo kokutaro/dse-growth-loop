@@ -44,16 +44,22 @@ public sealed partial class SkillDictionaryService(IPrimaryRepository repository
         var items=new JsonArray();
         foreach(var kind in new[]{"documentFragment","experience"})
         {
-            var page=await repository.QueryAsync(p,kind,"documentId",documentId,100,null,ct);
-            if(page.ContinuationToken is not null)throw new DomainException(422,"SKILL_COLLECTION_LIMIT");
-            foreach(var row in page.Items)
-                try
+            string? cursor = null;
+            do
+            {
+                var page=await repository.QueryAsync(p,kind,"documentId",documentId,100,cursor,ct);
+                cursor = page.ContinuationToken;
+                foreach(var row in page.Items)
                 {
-                    var source=await ReadSource(actor,row.Value.Text("id"),ct);
-                    if(source.Superseded||kind=="experience"&&source.Skills.SearchTerms.Length==0)continue;
-                    items.Add(new JsonObject{["id"]=row.Value.Text("id"),["description"]=row.Value["description"]?.DeepClone(),["sourceFingerprint"]=source.Fingerprint,["inputState"]=source.Skills.State,["contentOnly"]=kind=="documentFragment",["historyOnly"]=row.Value["skillHistoryOnly"]?.DeepClone()??JsonValue.Create(false)});
+                    try
+                    {
+                        var source=await ReadSource(actor,row.Value.Text("id"),ct);
+                        if(source.Superseded||kind=="experience"&&source.Skills.SearchTerms.Length==0)continue;
+                        items.Add(new JsonObject{["id"]=row.Value.Text("id"),["description"]=row.Value["description"]?.DeepClone(),["sourceFingerprint"]=source.Fingerprint,["inputState"]=source.Skills.State,["contentOnly"]=kind=="documentFragment",["historyOnly"]=row.Value["skillHistoryOnly"]?.DeepClone()??JsonValue.Create(false)});
+                    }
+                    catch(DomainException e)when(e.Status==404){}
                 }
-                catch(DomainException e)when(e.Status==404){}
+            } while (cursor is not null);
         }
         return new(){["items"]=items};
     }

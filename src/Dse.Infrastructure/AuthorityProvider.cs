@@ -125,15 +125,19 @@ public sealed class AuthorityProvider(IPrimaryRepository repository, IConfigurat
         }
         foreach (var binding in bindings)
         {
-            var person = binding.PersonId;
             var scopes = grants.Single(g => g.PrincipalId == binding.PrincipalId).ScopeIds;
-            var row = RecordJson.New("personAuthority", PersonId(person), tenant, "system", scopes, now);
-            row["personId"] = person; row["principalId"] = binding.PrincipalId; row["oid"] = binding.Oid; row["enabled"] = binding.Enabled;
-            row["roles"] = RecordJson.Array(binding.Roles); row["generation"] = generation; row["accessEpoch"] = Guid.NewGuid().ToString("N");
-            row["departmentTerms"] = JsonSerializer.SerializeToNode(new[] { new DepartmentTerm("initial-" + ConversationService.Hash(person),
-                person == "demo-person-02" ? "demo-department-b" : "demo-department-a", now, null) }, ProjectionRules.Json);
-            writes.Add(RecordWrite.Create(row));
+            writes.Add(RecordWrite.Create(InitialAuthority(binding, scopes, generation, now)));
         }
         await store.CommitAsync(partition, writes, ct);
+    }
+    internal static JsonObject InitialAuthority(IdentityBinding binding, string[] scopes, string generation, DateTimeOffset now)
+    {
+        var person = binding.PersonId;
+        var row = RecordJson.New("personAuthority", PersonId(person), binding.TenantId, "system", scopes, now);
+        row["personId"] = person; row["principalId"] = binding.PrincipalId; row["oid"] = binding.Oid; row["enabled"] = binding.Enabled;
+        row["roles"] = RecordJson.Array(binding.Roles); row["generation"] = generation; row["accessEpoch"] = Guid.NewGuid().ToString("N");
+        row["departmentTerms"] = JsonSerializer.SerializeToNode(new[] { new DepartmentTerm("initial-" + ConversationService.Hash(person),
+            person == "demo-person-02" ? "demo-department-b" : "demo-department-a", now, null) }, ProjectionRules.Json);
+        return row;
     }
 }

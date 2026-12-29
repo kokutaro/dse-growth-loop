@@ -58,9 +58,15 @@ public sealed class WorkflowRecordStore(IRecordStore shared,ActorAccess owner,st
         var page=await shared.QueryAsync(target,kind,field,parent,size,token,ct);
         return new(page.Items.Select(row=>new StoredRecord(Restore(row.Value),row.ETag)).ToArray(),page.ContinuationToken);
     }
-    public async Task CommitAsync(RecordPartition partition,IReadOnlyList<RecordWrite> writes,CancellationToken ct)
+    public Task CommitAsync(RecordPartition partition,IReadOnlyList<RecordWrite> writes,CancellationToken ct) =>
+        Commit(partition, writes, ct, profile: false);
+    public Task CommitProfileAsync(RecordPartition partition,IReadOnlyList<RecordWrite> writes,CancellationToken ct) =>
+        Commit(partition, writes, ct, profile: true);
+    private async Task Commit(RecordPartition partition,IReadOnlyList<RecordWrite> writes,CancellationToken ct,bool profile)
     {
-        var target=Physical(partition);BatchRules.Validate(partition,writes);
+        var target=Physical(partition);
+        if (profile) BatchRules.ValidateProfile(partition, writes);
+        else BatchRules.Validate(partition,writes);
         if(writes.Any(w=>w.Value.Text("id")=="system-access-fence"))
         {
             if(partition.Container!="catalog"||writes.Count!=1||writes[0].Value.Text("kind")!="accessFence")throw new DomainException(409,"WORKFLOW_MIXED_SYSTEM_BATCH");
@@ -77,6 +83,7 @@ public sealed class WorkflowRecordStore(IRecordStore shared,ActorAccess owner,st
             }
             return new RecordWrite(value,w.IfMatch);
         }).ToArray();
-        await shared.CommitAsync(target,mapped,ct);
+        if (profile) await shared.CommitProfileAsync(target, mapped, ct);
+        else await shared.CommitAsync(target,mapped,ct);
     }
 }

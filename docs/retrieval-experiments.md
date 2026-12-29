@@ -2,7 +2,27 @@
 
 2026-10-03。Issue #14の比較基盤。保存済み応答の比較と実AI評価を段階実施。実Cosmosの投影RU測定は[結果](validation-results/20261003-issue-14-cosmos/results.md)を参照。検索全体の待ち時間・全費用・採用判定は未完了。全入力はダミー。
 
-## 確認済み事項
+## OpenAI への移行後の実行手順
+
+新しい推論は OpenAI のみに送信する。分類の送信計画は[一次検索の分類評価](jev-retrieval-evaluation.md)で作成する。過去の Jev、Luna6、Foundry の測定値と予算承認は当時の環境に限る。旧 Issue #30 の保存応答は `scripts/issue30_llm_evaluation.py score` と `scripts/issue30_full_llm_evaluation.py score` で再採点できる。再採点では当時のマニフェストとデータのハッシュを検証し、現在の採点器で計算した結果に `archivedReplay=true` を記録する。
+
+次の例では保存済みのダミー候補を使って、OpenAI 向けの再順位付け計画を作る。ネットワークもキーも使わない。新しい実験の計画では、構成 E の設定を一つだけ選び、その `primary.json` と対応する承認済み合成データセットを渡す。
+
+```sh
+python3 scripts/llm_rerank_evaluation.py \
+  --prepare-openai docs/validation-results/20261003-issue-14-jev-v2/final-primary.json \
+  --dataset evaluation/expansion-v2/dataset.json --output .artifacts/openai-rerank-plan.json
+```
+
+`openai-rerank-eval-v2` はアプリの `search-rerank-v3` と同様に、モデルから候補 ID と関連の強い順に並べた根拠 ID だけを受け取る。評価器が先頭の根拠 ID に対応する送信済みテキストをそのまま `reason` に設定する。保存結果の採点でも先頭の根拠との完全一致を検査する。旧モデルによる引用の部分一致を許可するのは旧形式の採点に限る。
+
+各問を元の順序、逆順、元の順序の再試行で比較する。例では候補が空の条件を除くと 69 件。構造解析エラーの場合だけ最大 3 回追加で試行するため、最大 276 試行となる。入力 16,000、出力 2,000 トークンを各試行に予約し、[GPT-5.4 mini の単価](https://developers.openai.com/api/docs/models/gpt-5.4-mini)で上限を 5.796 USD と試算する。拒否、出力打ち切り、根拠不一致、HTTP エラーは自動で再試行しない。
+
+有料実行には、この計画に対する新たな承認が必要になる。上のスクリプトに `--plan` と計画ファイル、`--output` と新しい保存先ディレクトリ、`--live-openai`、`--approval` と承認記録の識別子、`--credit-usd` と承認額を指定する。接続にはサーバー側の `OPENAI_API_KEY` を使う。旧 `--live` オプションと旧モデルの計画は受け付けない。単一タスクを指定する `--task` は既定で 1 試行、予約上限は 0.05 USD。評価用 CLI はアプリの使用量台帳と別に予約を管理する。
+
+Azure 上の `Dse.ProductionEvaluation` で推論する場合も接続先は OpenAI で、ストレージへの接続に Managed Identity を使う。合成データ承認ファイル `approval.json` の `aiModelId`、実行設定のモデル ID と単価、費用上限を確認する。旧モデル向けの承認ファイルから新しい推論を実行することはできない。
+
+## 2026-10-03 時点の確認事項
 
 ユーザーが `evaluation/review.md` のevaluation-v1正解ラベルを承認した。一次Recall最低90%、構造化主要項目90%以上、根拠ID100%、最終HitRate@5の正解あり20問中18問以上を確認基準とする。ウォームp95はユーザーの明示指定により10秒から15秒へ変更した。冷起動は合否上限を設定せず別報告する。予算は8,000円。月1万円税別の旧申請案を承認額と扱わない。
 

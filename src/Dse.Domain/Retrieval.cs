@@ -34,6 +34,7 @@ public sealed record SearchRequest(CategoryKey[] Categories, string[] SignalIds,
     double ProbabilityThreshold = 0.2, double NoulThreshold = 0.5, int Limit = 20)
 {
     public string[] SpecificSkills { get; init; } = [];
+    [JsonIgnore] public bool MatchInvitationTechnologies { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public string[]? SkillIds { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public int? SkillDictionaryVersion { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool SyntheticOnly { get; init; }
@@ -70,6 +71,20 @@ public static class Retriever
         "引継ぎ" or "引継" => "引き継ぎ", "software" => "ソフトウェア", var term => term
     };
 
+    // An eligible project may list a technology without claiming personal
+    // practice in it. Keep that evidence separate from person search terms.
+    private static bool InvitationTechnologyMatches(SearchUnit unit, HashSet<string> queries)
+    {
+        if (unit.EntityType != "person" || unit.SyntheticTest ||
+            unit.SpecificSkills is not { Version: SpecificSkillRules.Version, State: "extracted", Items: { } items } ||
+            !items.Any(SpecificSkillRules.IsSearchExperience)) return false;
+        return items.Any(item => item is {
+                Basis: "knowledge", ContentKind: "technology_list", ContextPolicy: SpecificSkillRules.ContextPolicy,
+                Analysis: { ExperienceState: "content_only", QuoteState: "quote_verified", SubjectScope: "person" }
+            } && unit.Summary.Contains(item.Raw, StringComparison.Ordinal)
+            && queries.Any(q => SkillTextMatch.Matches(item.Raw, q)));
+    }
+
     public static SearchResult Search(IEnumerable<SearchUnit> source, SearchRequest request, SearchAccess access, RetrievalRules? rules = null)
     {
         request.Validate();
@@ -86,23 +101,29 @@ public static class Retriever
                 Noul = u.ExperienceSignals.Any(s => request.SignalIds.Contains(s.SignalId)
                     && s.EvidenceState == "supported" && s.YesProbability >= request.NoulThreshold),
                 Skills = u.SpecificSkills?.Version == SpecificSkillRules.Version && u.SpecificSkills.State == "extracted" ? skills.Count(q => u.SpecificSkills.TermsFor(u.EntityType).Any(t => SkillTextMatch.Matches(t, q))) : 0,
+                Technology = request.MatchInvitationTechnologies && InvitationTechnologyMatches(u, skills),
                 ApprovedSkills = u.SkillDictionaryVersion==request.SkillDictionaryVersion ? (request.SkillIds??[]).Count(id=>(u.SkillIds??[]).Contains(id)&&u.SkillBindings?.Any(b=>b.ConceptId==id&&b.Eligibility is "eligible" or "content_only"&&(u.EntityType!="person"||b.Eligibility=="eligible"))==true) : 0,
                 Terms = u.NormalizedTerms.Count(terms.Contains)
-            }).Where(h => h.Categories.Length > 0 || h.Noul || h.Terms > 0 || h.Skills > 0 || h.ApprovedSkills>0).ToArray();
+            }).Where(h => h.Categories.Length > 0 || h.Noul || h.Terms > 0 || h.Skills > 0 || h.Technology || h.ApprovedSkills>0).ToArray();
         var candidates = hits.GroupBy(h => (h.Unit.EntityType, h.Unit.EntityId)).Select(g =>
         {
-            var units = g.Select(h => h.Unit).OrderBy(u => u.UnitId, StringComparer.Ordinal).ToArray();
+            // The invitation token binds the first unit for subsequent source validation.
+            var units = g.OrderByDescending(h => request.MatchInvitationTechnologies && h.Skills > 0)
+                .ThenByDescending(h => h.Technology).ThenBy(h => h.Unit.UnitId, StringComparer.Ordinal)
+                .Select(h => h.Unit).ToArray();
             var categories = g.SelectMany(h => h.Categories).ToArray();
             List<string> routes = [];
             if (categories.Length > 0) routes.Add("probability");
             if (g.Any(h => h.Noul)) routes.Add("noul");
             if (g.Any(h => h.Terms > 0)) routes.Add("terms");
             if (g.Any(h => h.Skills > 0)) routes.Add("specificSkills");
+            if (g.Any(h => h.Technology)) routes.Add("technologyList");
             if (g.Any(h => h.ApprovedSkills > 0)) routes.Add("skillDictionary");
             return new Candidate(g.Key.EntityId, g.Key.EntityType, units[0].Title, [.. routes], units,
                 categories.Select(c => (c.Axis, c.CategoryId)).Distinct().Count(),
                 categories.Select(c => c.Probability).DefaultIfEmpty(0).Max(), g.Max(h => h.Terms)) { SpecificSkillMatches = g.Max(h => h.Skills) };
-        }).OrderByDescending(c => c.CategoryMatches).ThenByDescending(c => c.MaxProbability)
+        }).OrderByDescending(c => request.MatchInvitationTechnologies && c.Routes.Any(r => r is "specificSkills" or "technologyList"))
+            .ThenByDescending(c => c.CategoryMatches).ThenByDescending(c => c.MaxProbability)
             .ThenByDescending(c => c.SpecificSkillMatches).ThenByDescending(c => c.TermMatches).ThenBy(c => c.EntityId, StringComparer.Ordinal)
             .ThenBy(c => c.EntityType, StringComparer.Ordinal).ToArray();
         // 上限の約20%（最低1件）をNoul/語一致のみの救済候補へ予約する。

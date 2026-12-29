@@ -20,7 +20,7 @@ public partial class AiTests
 
         public async Task<AiWireResponse> SendAsync(AiModel model, JsonObject body, int max, CancellationToken ct)
         {
-            var op = model.Provider == "Jev" ? "decide" : body["response_format"]!["json_schema"]!.AsObject().Text("name");
+            var op = body["response_format"]!["json_schema"]!.AsObject().Text("name");
             Operations.Add(op);
             var response = await MockAiTransport.Instance.SendAsync(model, body, max, ct);
             if (op is not ("structureWorkbook" or "extractSkills")) return response;
@@ -75,8 +75,7 @@ public partial class AiTests
         config["AiUsage:AccountingMode"] = "Disabled";
         config["AiUsage:MaxInputTokens"] = "10240";
         config["AiUsage:MaxOutputTokens"] = "4096";
-        config["Foundry:OutputLimit"] = "4096";
-        config["Jev:OutputLimit"] = "4096";
+        config["OpenAI:OutputLimit"] = "4096";
         var transport = new WorkbookDeliverableTransport(original, sample);
         var fence = new AccessFence(h.Repo);
         using var ai = new AiService(config, h.Repo, new(h.Repo), fence, new(h.Store, h.Clock), transport, h.Clock);

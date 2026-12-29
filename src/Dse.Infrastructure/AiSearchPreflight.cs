@@ -1,6 +1,5 @@
 using System.Text;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 
 namespace Dse.Infrastructure;
@@ -19,7 +18,7 @@ public static class AiSearchPreflight
         void Add(string code, params string[] settings) => issues.Add(new(code, settings));
         var choices = SearchClassification.Choices();
         var nouls = SearchClassification.Nouls();
-        var requiredOutput = AiCodecs.JevOutputBound(choices, nouls);
+        var requiredOutput = AiCodecs.DecisionOutputBound(choices, nouls);
         AiLimits? limits = null;
         try { limits = AiLimits.Read(config); }
         catch (Exception e) when (InvalidConfiguration(e)) { Add("AI_LIMITS_INVALID", "AiUsage"); }
@@ -38,19 +37,17 @@ public static class AiSearchPreflight
                     "AiUsage:DailyCallLimit", "AiUsage:DailyEstimatedJpyLimit", "AiUsage:WeeklyCallLimit",
                     "AiUsage:WeeklyTotalJpyLimit", "AiUsage:UsdToJpy", "AiUsage:PriceVersion", "AiUsage:FxVersion");
         }
-        foreach (var provider in new[] { "Jev", "Foundry" })
+        AiModel? model = null;
+        try { model = AiModel.Read(config, limits?.OutputTokens ?? 1); }
+        catch (Exception e) when (InvalidConfiguration(e)) { Add("OPENAI_MODEL_INVALID", "OpenAI"); }
+        if (!OpenAiCredentials.IsConfigured(config["OPENAI_API_KEY"])) Add("OPENAI_KEY_REQUIRED", "OPENAI_API_KEY");
+        if (model is not null && limits is not null)
         {
-            AiModel? model = null;
-            try { model = AiModel.Read(config, provider, limits?.OutputTokens ?? 1); }
-            catch (Exception e) when (InvalidConfiguration(e)) { Add(provider == "Jev" ? "JEV_MODEL_INVALID" : "FOUNDRY_MODEL_INVALID", provider); }
-            if (provider == "Jev" && model is not null && limits is not null)
-            {
-                // Empty query is the minimum framing cost. Real input is still checked at execution.
-                var body = AiCodecs.JevRequest(model, new JsonObject
-                { ["text"] = "", ["evidence"] = new JsonArray(), ["candidates"] = new JsonArray() }, choices, nouls);
-                if (Encoding.UTF8.GetByteCount(AiCodecs.SerializeRequest(body)) + 256 > limits.InputTokens)
-                    Add("CLASSIFICATION_INPUT_TOO_SMALL", "AiUsage:MaxInputTokens");
-            }
+            // Empty query is the minimum framing cost. Real input is still checked at execution.
+            var body = AiCodecs.DecisionRequest(model, new JsonObject
+            { ["text"] = "", ["evidence"] = new JsonArray(), ["candidates"] = new JsonArray() }, choices, nouls, limits.OutputTokens);
+            if (Encoding.UTF8.GetByteCount(AiCodecs.SerializeRequest(body)) + 256 > limits.InputTokens)
+                Add("CLASSIFICATION_INPUT_TOO_SMALL", "AiUsage:MaxInputTokens");
         }
         var mode = config["Data:Mode"];
         if (mode == "Azure")
@@ -63,12 +60,6 @@ public static class AiSearchPreflight
             if (string.IsNullOrWhiteSpace(config["Data:LocalPath"])) Add("PERSISTENT_LOCAL_STORE_REQUIRED", "Data:LocalPath");
         }
         else Add("DATA_MODE_INVALID", "Data:Mode");
-        if (!Uri.TryCreate(config["KeyVault:Uri"], UriKind.Absolute, out var vault) || vault.Scheme != "https" ||
-            !vault.Host.EndsWith(".vault.azure.net", StringComparison.Ordinal) || !vault.IsDefaultPort ||
-            vault.AbsolutePath != "/" || vault.UserInfo != "" || vault.Query != "" || vault.Fragment != "" ||
-            !Regex.IsMatch(config["Jev:SecretName"] ?? "jev-api-key", @"\A[A-Za-z0-9-]{1,127}\z") ||
-            !Regex.IsMatch(config["Jev:SecretVersion"] ?? "", @"\A[a-fA-F0-9]{32}\z"))
-            Add("KEY_VAULT_REFERENCE_INVALID", "KeyVault:Uri", "Jev:SecretName", "Jev:SecretVersion");
         return new(issues.Count == 0, requiredOutput, false, issues.ToArray());
     }
 

@@ -45,7 +45,7 @@ public class EvaluationCliTests
         {
             foreach (var file in new[] { "dataset.json", "saved-responses.json" }) File.Copy(Path.Combine(data, file), Path.Combine(temp, file));
             var plan = Path.Combine(temp, "plan.json");
-            Assert.Equal(0, Invoke("--data", temp, "--specs", Path.Combine(root.FullName, "docs/specs"), "--write-jev-plan", plan));
+            Assert.Equal(0, Invoke("--data", temp, "--specs", Path.Combine(root.FullName, "docs/specs"), "--write-openai-plan", plan));
             Assert.Equal(330, Runner.Load<JevPlan>(plan).Requests.Length);
             var settings = Path.Combine(temp, "settings.json");
             File.WriteAllText(settings, JsonSerializer.Serialize(new[] { new ExperimentSetting("E", .2, 3, .5, 20) }, Runner.Json));
@@ -56,6 +56,8 @@ public class EvaluationCliTests
             Assert.Equal(Runner.Hash(settings), report.RootElement.GetProperty("selectedSettingsSha256").GetString());
             var gate = Runner.Load<Gate>(Path.Combine(data, "gates.issue14.json")) with { SelectedSettingsSha256 = Runner.Hash(settings) };
             gate.ValidateSettings(settings);
+            (gate with { OpenAiPlanSha256 = Runner.Hash(plan) }).ValidateClassification(plan, true);
+            Assert.Throws<ArgumentException>(() => (gate with { JevPlanSha256 = Runner.Hash(plan) }).ValidateClassification(plan, true));
             Assert.Throws<ArgumentException>(() => gate.ValidateSettings(null));
             File.AppendAllText(settings, "\n");
             Assert.Throws<ArgumentException>(() => gate.ValidateSettings(settings));

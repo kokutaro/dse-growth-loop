@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Issue 30: frozen changed-candidate plan and offline scoring. No network in this file."""
+"""Issue 30 historic Luna6 plan reconstruction and offline scoring only."""
 import argparse
 from decimal import Decimal
 import hashlib
@@ -19,6 +19,20 @@ def digest(path): return hashlib.sha256(path.read_bytes()).hexdigest()
 def save(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n')
+
+def archived_manifest(path, expected_manifest_hash):
+    # A pinned historical manifest binds the old evaluator, all inputs and approval.
+    # Re-score with current code, checking all non-code input hashes unchanged.
+    if digest(path) != expected_manifest_hash:
+        raise ValueError('Archived evaluation manifest changed')
+    manifest = load(path)
+    for name, expected in manifest['sha256'].items():
+        if name.startswith('scripts/') and name.endswith('.py'):
+            continue
+        if digest(ROOT / name) != expected:
+            raise ValueError('Frozen input changed: ' + name)
+    return manifest
+
 
 def tasks_for(rows, dataset):
     primary = [{'setting': {'variant': 'E'}, 'questionId': r['retrieval']['questionId'],
@@ -48,10 +62,10 @@ def prepare():
                                'result': {**response, 'candidateSha256': task['candidateSha256'], 'origin': 'exact_prior_payload_reuse'}})
                 continue
         requests.append(task)
-    plan = {'modelVersion': llm.MODEL_RESPONSE, 'promptVersion': llm.PROMPT, 'parseRetries': 3,
+    plan = {'modelVersion': llm.ARCHIVE_MODEL, 'promptVersion': llm.ARCHIVE_PROMPT, 'parseRetries': 3,
             'captureCodeSha256': digest(ROOT / 'scripts/llm_rerank_evaluation.py'),
             'minimumRequestIntervalSeconds': 1, 'stopOnHttp429': True, 'requests': requests}
-    reservation = sum((llm.task_reservation(t) * 4 for t in requests), Decimal(0))
+    reservation = sum((Decimal('.0026') * 4 for t in requests), Decimal(0))
     if reservation > Decimal('.10'): raise ValueError('Budget exceeded')
     save(PLAN / 'plan.json', plan); save(PLAN / 'all-tasks.json', tasks); save(PLAN / 'reused.json', reused)
     inputs = [SOURCE / 'questions.json', SOURCE / 'report.json', ROOT / 'evaluation/expansion-v2/dataset.json',
@@ -84,9 +98,7 @@ def measure(gold, ranked, added_gold, added_other, k=5):
 
 def score(output):
     if output.exists(): raise ValueError('Output already exists')
-    manifest = load(PLAN / 'manifest.json')
-    for name, expected in manifest['sha256'].items():
-        if digest(ROOT / name) != expected: raise ValueError('Frozen input changed: '+name)
+    manifest = archived_manifest(PLAN / 'manifest.json', '6fcb3369b5e4e93f8c799253a681f3ad40af857ae44aee0208064ba777c985b5')
     tasks = load(PLAN / 'all-tasks.json'); plan = load(PLAN / 'plan.json')
     if tasks != tasks_for(load(SOURCE / 'questions.json'), load(ROOT / 'evaluation/expansion-v2/dataset.json')):
         raise ValueError('Changed cohort mismatch')
@@ -101,11 +113,11 @@ def score(output):
     results = []
     for task in tasks:
         response = next(r for r in responses if (r['questionId'],r['order'],r['attempt'])==(task['questionId'],task['order'],task['attempt']))
-        if response['candidateSha256'] != task['candidateSha256'] or response['modelVersion'] != llm.MODEL_RESPONSE or response['promptVersion'] != llm.PROMPT:
+        if response['candidateSha256'] != task['candidateSha256'] or response['modelVersion'] != llm.ARCHIVE_MODEL or response['promptVersion'] != llm.ARCHIVE_PROMPT:
             raise ValueError('Response binding mismatch')
         if response['status'] != 'success': raise ValueError('Model failure: '+str(response.get('failure')))
         final = response['wireAttempts'][-1]
-        parsed = llm.parse(final['body'], task)
+        parsed = llm.parse(final['body'], task, llm.ARCHIVE_MODEL)
         if [{'entityId':i['candidateId'],'reason':i['reason'],'evidenceIds':i['evidenceIds']} for i in parsed] != response['items']:
             raise ValueError('Raw response mismatch')
         source = sources[task['questionId']]
@@ -125,7 +137,7 @@ def score(output):
             'addedOtherRecommended':sum(len(r['addedOtherRecommended']) for r in group),'irrelevantRecommended':sum(len(r['irrelevantRecommended']) for r in group)})
     attempts=[a for r in live for a in r['wireAttempts']]
     if len(attempts)>manifest['maximumNewWireAttempts']: raise ValueError('Attempt budget exceeded')
-    report={'version':manifest['version'],'newRequests':len(live),'reusedResponses':len(reused),'wireAttempts':len(attempts),
+    report={'archivedReplay':True,'version':manifest['version'],'newRequests':len(live),'reusedResponses':len(reused),'wireAttempts':len(attempts),
         'parseRetries':sum(r['parseRetries'] for r in live), 'costUsd':str(sum((Decimal(r['costUsd']) for r in live),Decimal(0))),
         'inputTokens':sum(a['inputTokens'] for a in attempts),'outputTokens':sum(a['outputTokens'] for a in attempts),
         'cachedTokens':sum(a['cachedTokens'] for a in attempts),'validSchemaAndGrounding':len(results),'productionApplied':False,

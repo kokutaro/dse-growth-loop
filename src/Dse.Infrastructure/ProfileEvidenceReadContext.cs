@@ -13,6 +13,9 @@ internal sealed class ProfileEvidenceReadContext(IPrimaryRepository reads,Record
     Dictionary<string,string?> expected,IConfiguration configuration) : IPrimaryRepository
 {
     private readonly Dictionary<string,StoredRecord?> observed=[];
+    public HashSet<string> NonSkillEvidenceIds(IEnumerable<EvidenceReference> references) =>
+        WorkbookBatches.NonSkillEvidenceIds(references.Select(reference =>
+            observed[reference.Id] ?? throw new DomainException(409,"SOURCE_REVOKED")));
     public async Task<StoredRecord?> ReadAsync(RecordPartition p,string id,CancellationToken ct)
     {
         if(p!=partition)throw new DomainException(409,"SOURCE_REVOKED");

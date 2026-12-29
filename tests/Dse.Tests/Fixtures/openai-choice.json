@@ -1,0 +1,17 @@
+{
+  "model": "gpt-test-2026-03-17",
+  "choices": [
+    {
+      "finish_reason": "stop",
+      "message": {
+        "role": "assistant",
+        "content": "{\"answers\": {\"department\": {\"type\": \"choice\", \"choice\": \"billing\", \"probabilities\": {\"billing\": 0.88, \"technical\": 0.12, \"sales\": 0.0}, \"confidence\": 0.81}}}",
+        "refusal": null
+      }
+    }
+  ],
+  "usage": {
+    "prompt_tokens": 318,
+    "completion_tokens": 34
+  }
+}

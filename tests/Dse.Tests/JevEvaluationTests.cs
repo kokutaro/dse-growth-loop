@@ -23,12 +23,14 @@ public class JevEvaluationTests
     public void PlanUsesOnlyApprovedAuthoritativeAllowedTextAndDeduplicatesWithinSplit()
     {
         var plan = Plan();
+        Assert.Equal("openai-evaluation-v1", plan.Version);
+        Assert.Equal(7.35m, plan.CreditBudgetUsd);
         Assert.InRange(plan.Requests.Length, 1, 350);
         Assert.Equal(334, plan.UnitBindings.Length);
         Assert.DoesNotContain(plan.UnitBindings, b => new[] { "008", "009", "010", "011" }.Any(n => b.TargetId.Contains("person-" + n + "-")));
         Assert.All(plan.Requests, r => {
             using var body = JsonDocument.Parse(r.RequestJson);
-            Assert.Equal("jev-1.13.0", body.RootElement.GetProperty("model").GetString());
+            Assert.Equal(JevEvaluation.OpenAiModel, body.RootElement.GetProperty("model").GetString());
             Assert.DoesNotContain("expectedGrade", r.RequestJson);
             Assert.Equal(r.RequestSha256, JevEvaluation.HashText(r.RequestJson));
         });
@@ -48,7 +50,7 @@ public class JevEvaluationTests
                 answers[q.Key] = new JsonObject { ["type"] = "choice", ["choice"] = "software", ["confidence"] = 1.0, ["probabilities"] = probabilities };
             } else answers[q.Key] = new JsonObject { ["type"] = "noul", ["noul"] = .9 };
         }
-        var result = new JsonObject { ["model"] = "jev-1.13.0", ["answers"] = answers,
+        var result = new JsonObject { ["model"] = JevEvaluation.OpenAiModel, ["answers"] = answers,
             ["usage"] = new JsonObject { ["input_tokens"] = 100, ["output_tokens"] = 50 } };
         return new(request.Id, request.RequestSha256, "succeeded", JsonSerializer.SerializeToElement(result), 10);
     }
@@ -58,9 +60,9 @@ public class JevEvaluationTests
     {
         var plan = Plan();
         var fixture = Runner.Load<Fixture>(Path.Combine(Root, "evaluation/dataset.json"));
-        var captured = new JevCapture("recorded-jev-classifications", "plan-hash", plan.ModelVersion, plan.Requests.Select(Response).ToArray());
+        var captured = new JevCapture("recorded-openai-classifications", "plan-hash", plan.ModelVersion, plan.Requests.Select(Response).ToArray());
         var loaded = JevEvaluation.Apply(fixture, plan, captured, "plan-hash");
-        Assert.Equal("recorded-jev-experiment-inputs", loaded.Inputs.Origin);
+        Assert.Equal("recorded-openai-experiment-inputs", loaded.Inputs.Origin);
         Assert.All(loaded.Fixture.Units.Where(u => plan.UnitBindings.Any(b => b.TargetId == u.Search.Id)), u => Assert.Equal(1, u.Search.Classifications.Single(c => c.CategoryId == "software").Probability));
         Assert.Equal(plan.Requests.Length * 100, loaded.InputTokens);
         Assert.Equal(plan.Requests.Length * 50, loaded.OutputTokens);
@@ -79,10 +81,10 @@ public class JevEvaluationTests
     public void RecoveryAccountingCannotUnderstateFailedCallsOrExceedTheApprovedBound()
     {
         var plan = Plan(); var fixture = Runner.Load<Fixture>(Path.Combine(Root, "evaluation/dataset.json"));
-        var capture = new JevCapture("recorded-jev-classifications", "hash", plan.ModelVersion, plan.Requests.Select(Response).ToArray(), 4, plan.Requests.Length + 4, 4 * 64000);
+        var capture = new JevCapture("recorded-openai-classifications", "hash", plan.ModelVersion, plan.Requests.Select(Response).ToArray(), 4, plan.Requests.Length + 4, 4 * JevEvaluation.InputLimit);
         var loaded = JevEvaluation.Apply(fixture, plan, capture, "hash");
         Assert.Equal(4, loaded.RetryCount); Assert.Equal(plan.Requests.Length + 4, loaded.AttemptCount);
-        Assert.Equal(256000, loaded.UncertainInputTokens);
+        Assert.Equal(64000, loaded.UncertainInputTokens);
         foreach (var invalid in new[] { capture with { RetryCount = -1 }, capture with { AttemptCount = 351 }, capture with { AttemptCount = plan.Requests.Length }, capture with { UncertainInputTokens = 0 } })
             Assert.Throws<ArgumentException>(() => JevEvaluation.Apply(fixture, plan, invalid, "hash"));
     }
@@ -92,7 +94,8 @@ public class JevEvaluationTests
     {
         var plan = Plan(); var fixture = Runner.Load<Fixture>(Path.Combine(Root, "evaluation/dataset.json"));
         var responses = plan.Requests.Select(Response).ToArray();
-        var capture = new JevCapture("recorded-jev-classifications", "hash", plan.ModelVersion, responses);
+        var capture = new JevCapture("recorded-openai-classifications", "hash", plan.ModelVersion, responses);
+        Assert.Throws<ArgumentException>(() => JevEvaluation.Apply(fixture, plan, capture with { Origin = "recorded-jev-classifications" }, "hash"));
         Assert.Throws<ArgumentException>(() => JevEvaluation.Apply(fixture, plan, capture with { Responses = [] }, "hash"));
         Assert.Throws<ArgumentException>(() => JevEvaluation.Apply(fixture, plan, capture with { PlanSha256 = "other" }, "hash"));
         Assert.Throws<ArgumentException>(() => JevEvaluation.Apply(fixture, plan, capture with { Responses = [.. responses, responses[0]] }, "hash"));

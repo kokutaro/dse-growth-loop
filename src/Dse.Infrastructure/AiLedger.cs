@@ -29,6 +29,26 @@ public sealed partial class AiLedger(IRecordStore store, TimeProvider clock)
 {
     private const string GateId = "system-ai-gate";
     private static long Count(JsonObject value, string key) => value[key]?.GetValue<long>() ?? 0;
+    internal async Task<bool> HasSettledAttemptAsync(string tenant, string runId, JsonObject trace, CancellationToken ct)
+    {
+        var partition = RecordPartition.Catalog(tenant);
+        var gate = (await store.ReadAsync(partition, GateId, ct))?.Value;
+        if (gate is null || gate["blocked"]?.GetValue<bool>() == true || gate.Strings("active").Length != 0) return false;
+        var reservations = await store.QueryAsync(partition, "aiReservation", "runId", runId, 2, null, ct);
+        var executions = await store.QueryAsync(partition, "aiExecution", "runId", runId, 2, null, ct);
+        if (reservations.ContinuationToken is not null || executions.ContinuationToken is not null ||
+            reservations.Items.Length + executions.Items.Length != 1) return false;
+        var row = reservations.Items.Concat(executions.Items).Single().Value;
+        if (row.Text("tenantId") != tenant || row.Text("ownerId") != "system" || row.Text("runId") != runId) return false;
+        return trace.Text("accountingMode") switch
+        {
+            "Ledger" => row.Text("kind") == "aiReservation" && row.Text("state") == "settled" &&
+                Count(row, "actualInput") == Count(trace, "inputTokens") && Count(row, "actualOutput") == Count(trace, "outputTokens"),
+            "Disabled" => row.Text("kind") == "aiExecution" && row.Text("state") == "completed" &&
+                row.Text("accountingMode") == "Disabled" && row.Text("id") == "ai-exec-" + ConversationService.Hash(runId),
+            _ => false
+        };
+    }
     private static decimal Money(JsonObject value, string key = "jpy") => value[key]?.GetValue<decimal>() ?? 0;
     private JsonObject New(string kind, string id, string tenant) => RecordJson.New(kind, id, tenant, "system", ["system"], clock.GetUtcNow());
 

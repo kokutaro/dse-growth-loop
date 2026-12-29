@@ -133,6 +133,11 @@ small { display: block; color: var(--muted); font-size: 13px; }
 .rail-bottom label { color: var(--muted); margin: 0; font-size: 12px; }
 .rail-bottom select { margin: 7px 0; font-size: 14px; border-color: #c6d1e2; }
 .rail-bottom a { min-height: 44px; color: var(--muted); gap: 8px; font-size: 13px; }
+.profile-demo-selector label {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px;
+  margin: 0 0 16px; font-size: 13px; color: var(--muted);
+}
+.profile-demo-selector select { width: min(100%, 260px); min-height: 44px; margin: 0; font-size: 16px; }
 
 main { padding: 28px clamp(24px, 3.4vw, 60px) 40px; min-width: 0; }
 .stage { max-width: 1120px; margin: auto; }
@@ -302,9 +307,21 @@ th, td { padding: 8px; text-align: left; border-bottom: 1px solid var(--line); }
 .split fieldset > button { width: 100%; }
 .split fieldset { margin-bottom: 0; }
 .room-invite { margin-bottom: 16px; }
+.room-invite, .room-invite .list-row { scroll-margin-block-end: 16px; }
+.room-invite > p.subtle { font-size: 14px; }
 .room-invite .list { margin-top: 12px; }
 .room-invite .list-row { background: #f6f9ff; padding: 16px; }
 .room-invite h3 { margin: 0; }
+.room-invite .actions { margin-top: 12px; }
+.room-invite .match-facts { margin-top: 8px; }
+.room-invite .match-inference { margin: 6px 0 8px; color: #24487b; font-weight: 600; }
+.room-invite .match-support { list-style: none; margin: 0 0 12px; padding: 0; color: var(--muted); font-size: 14px; }
+.room-invite .match-support li { display: flex; gap: 6px; align-items: flex-start; line-height: 1.6; }
+.room-invite .match-support li + li { margin-top: 4px; }
+.room-invite .match-support svg { margin-top: 4px; color: var(--teal); }
+.room-invite .match-unverified { color: #814509; background: #fff0d9; font-size: 13px; padding: 3px 9px; border-radius: 6px; }
+.room-invite .list-row > div { min-width: 0; overflow-wrap: anywhere; }
+.room-invite .list-row > button { flex-shrink: 0; }
 .result-note { color: var(--teal); }
 .chat-header { border-bottom: 1px solid var(--line); padding-bottom: 12px; gap: 6px; flex-wrap: wrap; }
 .chat-header button { font-size: 13px; padding: 8px 12px; }

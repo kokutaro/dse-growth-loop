@@ -3,6 +3,23 @@ using Dse.Domain;
 using Microsoft.Extensions.Configuration;
 
 var command = args.Length == 0 ? "--consume" : args[0];
+if (args.Length == 1 && command == "--abandon-local-match")
+{
+    // Offline maintenance only. Do not start a host, seed fixtures or construct a model client.
+    try
+    {
+        var config = new ConfigurationBuilder().AddEnvironmentVariables().Build();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await LocalRecordStore.AbandonCancelledMatchAsync(config, deadline.Token);
+        Console.WriteLine("Local match abandoned. Provider outcome and charges remain unknown. No request sent.");
+    }
+    catch (Exception error)
+    {
+        Console.Error.WriteLine(error is DomainException refusal ? refusal.Code : "LOCAL_MATCH_ABANDONMENT_FAILED");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 if (args.Length == 1 && command == "--export-business-validation")
 {
     // Environment-only preflight: do not create a Host, file watcher, service or credential.
@@ -102,7 +119,10 @@ using var host = builder.Build();
 if (command == "--consume") { await host.RunAsync(); return; }
 var tenant = builder.Configuration["Auth:TenantId"] ?? (builder.Configuration["Data:Mode"] == "Demo" ? "demo" : null);
 if (string.IsNullOrWhiteSpace(tenant) || !RecordJson.IsId(tenant)) throw new InvalidOperationException("Auth__TenantId が必要です。");
-using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(command == "--chat-smoke" ? 15 : 4));
+// Only progress on a multi-batch workbook extends --once. Keep enough time
+// after its idle deadline to persist the outcome and settle the queue notice.
+var commandTimeout = TimeSpan.FromMinutes(command == "--chat-smoke" ? 15 : 4);
+using var timeout = new CancellationTokenSource(commandTimeout);
 var ct = timeout.Token;
 switch (command)
 {
@@ -173,7 +193,8 @@ switch (command)
     case "--seed-demo":
         await host.Services.GetRequiredService<ICatalog>().SeedDemoAsync(tenant, ct); break;
     case "--once":
-        await host.Services.GetRequiredService<IngestionProcessor>().RunOnceAsync(ct); break;
+        await host.Services.GetRequiredService<IngestionProcessor>().RunOnceAsync(ct,
+            window => timeout.CancelAfter(window + commandTimeout)); break;
     case "--reconcile":
         Console.WriteLine($"Notified: {await host.Services.GetRequiredService<JobNotifications>().ReconcileAsync(tenant, ct)}"); break;
     case "--jobs":

@@ -1,51 +1,57 @@
-# AIアダプター・使用量台帳
+# AI アダプターと使用量の管理
 
-更新日：2026-09-29。Issue #8のローカル実装。全件ダミー限定。実Azure・有料推論・実請求との照合は未実施で、#9の承認ゲートで行う。
+[AI とデータの流れ](diagrams/ai-guide.html) で、各操作の送信内容、モデルと指示の版、保存先、閲覧者を確認できる。[実行履歴](diagrams/ai-guide.html#history) では、ローカルで保存した実送信と、保存済み応答の再利用を別に集計している。
+
+## ローカルでの試し方
+
+[ローカル起動](../README.md#ローカルですぐに試す)で `python3 scripts/run-local.py --openai` を実行すると、[自然文検索](http://127.0.0.1:5190/validation.html)を架空データで試せる。実行時にルートの `.env` または環境変数から `OPENAI_API_KEY` だけを取り込む。キーをブラウザーやビルド用の子プロセス、コマンド引数に渡さない。実推論は有料。質問、会話、アップロードする資料などはすべてダミーに限る。
+
+`--openai` を外すと同じ画面を Mock で使える。起動スクリプトはループバックに限定し、ローカルに実行状態を永続化する。Demo での権限、本人の同意、公開範囲、テスト人物の隔離はそのまま適用する。専用の技能辞書デモには外部 AI 送信の制限がある。
+
+## 提供元と設定
+
+アプリの Live 推論はサーバーから `https://api.openai.com/v1/chat/completions` に送る。送信先は固定し、リダイレクトを許可しない。各処理が受け取るのは1件の構造化 JSON で、外部ツールの選択やエージェント間の引き継ぎはない。ジョブ、認可、会話履歴は既存のアプリが管理する。
+
+| 項目 | ローカルの `--openai` 設定 |
+|---|---|
+| `Data__Mode` / `Ai__Mode` | `Demo` / `Live` |
+| `AiUsage__Stopped` / `AiUsage__LiveOptIn` | `false` / `true` |
+| `OpenAI__ModelId` | `gpt-6-luna` |
+| `OpenAI__InputUsdPerMillion` / `OpenAI__OutputUsdPerMillion` | `0.10` / `0.50` |
+| `AiUsage__MaxInputTokens` / `AiUsage__MaxOutputTokens` | `16000` / `8000` |
+| `OpenAI__OutputLimit` | `8000` |
+| `AiUsage__MaxAttempts` / `AiUsage__MaxConcurrency` / `AiUsage__TimeoutSeconds` | `1` / `1` / `60` |
+| `AiUsage__AccountingMode` | `Disabled`。累積費用は OpenAI 側で管理 |
+
+日付のない `gpt-6-luna` はローカル保存先のある Demo で累積予算台帳が無効の場合に限って許可する。API が返すモデル名と指定値を照合する。日付付きのモデルと違い、同じ名前でも提供元の更新で結果が変わる可能性がある。
+
+この起動スクリプトの設定は Azure への配置や単独で起動する API/Worker には適用しない。単独構成では日付付きモデルと正の入出力単価を明示し、モデルの出力上限を共通出力枠以上にする。Demo の Live には `Data__LocalPath` が必要。Azure では [Key Vault の版指定参照](deployment.md#azure-で-openai-api-を有効にする場合)を使い、キーの値を Bicep や配置引数に埋め込まない。単価は [モデル情報](https://developers.openai.com/api/docs/models/gpt-6-luna)で利用時に確認する。
+
+## 呼出し境界
+
+`AiCodecs.StructuredRequest` で `store=false`、`max_completion_tokens`、[Structured Outputs](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=chat) の `json_schema` と `strict=true` を設定する。成功には返却モデル、終了理由、JSON の構造、ID や出典の整合が必要。上流の応答本文・認証情報・例外本文を利用者に返さない。
+
+| 処理 | サーバーが確認すること |
+|---|---|
+| 質問分類、経験判定、チャット支援、技能提案 | Choice は指定された全選択肢、0〜1 の分布と合計、最大値の選択、独立した confidence を検査する。Noul は肯定の推定値で、根拠がなければ送信せず Unknown とする |
+| Word、Excel、技能抽出 | 入力の版と原文、段落・セルの参照、対象範囲を検査する。内容を確定できない場合は要確認とする |
+| 検索、事例紹介 | `search-rerank-v3` では候補 ID と根拠 ID の順序だけを返させる。各候補との対応を検査し、先頭の根拠の送信範囲から原文をそのまま引用する |
+| 知識の下書き・要約 | 各項目の根拠の有無、報告・推測・不明の区別と引用可能な ID を検査する |
+| 事業分析 | 公開済みで同意が有効な要約だけを使う。仮説には対象の根拠 ID が過不足なく必要。共通課題を確認できない場合は仮説を作成しない |
+
+Choice と Noul はアプリ内の型名で、どちらも OpenAI の出力から変換する。確率はモデルが回答した推定値であり、校正精度は未測定。自動承認や人物の経験認定には使用しない。[技能の分布検証](skill-semantic-proposals.md)も参照。新規の外部評価にも OpenAI を使い、旧提供元の応答は過去の結果の読み取り・再採点用に残す。
+
+`AiContext` はサーバー内部で組み立てる。候補 ID は SearchUnit を指す。検索やチャットで送信する根拠は、現在の正本と共有範囲を照合して取得する。会話では参加者、状態、支援設定も確認する。キャッシュの利用と結果の採用時にも、版と閲覧権限を再確認する。
 
 ## 2026-10-17：送信前の主体設定照合
 
 共通AI実行器は設定付きAuthorityProviderを保持し、tenant fence取得後、入力組立・AiRun作成・使用量予約・HTTP送信・キャッシュ参照より前に正本と現在設定を照合する。既定/明示Azureではrole/scope/principal/OID/enabled不一致を `AUTHORITY_REVOKED` で拒否する。会話参加の照合にも同じProviderを使う。根拠なしの質問分類も対象で、入力の根拠検査や送信後検査だけに依存しない。[再現・回帰証跡](validation-results/20261017-ai-authority-before-send/results.md)。この変更で実主体の権限や同意を付与せず、実AI品質・実環境認可受入も完了扱いにしない。
 
-## 呼出し境界
+## 自然文検索の設定事前検証
 
-### 2026-10-18：自然文検索の設定事前検証（Issue #16）
+設定済みの環境で `dotnet run --project src/Dse.Worker -- --ai-search-preflight` を実行する。実際の分類定義と同じ計算で最低限の入出力枠を検査する。Live の許可、停止、会計方式、固定モデル、キーの有無、永続先の設定も確認する。キーの値や例外本文は出力しない。
 
-候補設定を読み込んだローカルWorkerで `dotnet run --project src/Dse.Worker -- --ai-search-preflight` を実行する。通常のWorker起動より前に設定だけを検査し、JSONの `ready` と固定コード・設定名を返す。終了コードは準備済み0、不備あり1。認証情報の取得、Key Vault/Cosmos/AIへの接続、使用量台帳の参照・更新は行わない。設定値や例外本文は出力しない。秘密本文をコマンド引数に渡さない。
-
-検索分類と共通の質問定義・上限計算により、現在の `search-query-v2` は保守的な出力枠2,160以上を必要とする。上限1,000では送信前に拒否する。入力は空の課題文でも必要になるJSONフレーミングの最小枠を確認し、実際の課題文・根拠は従来どおり実行時にも上限検査する。プロンプト・分類体系・質問順序は変更しない。
-
-両提供元の固定モデル・単価・出力契約、Live/停止/opt-in、既存実行器が要求する有限の実行設定、データモード、Key Vault参照形式をまとめて検査する。AzureではManaged Identityのclient ID形式、Demo Liveでは永続ローカルストア指定も確認する。使用量・残額・予約件数による追加承認ゲートは作らず、都度の予算確認も要求しない。既存実行器の制御は維持する。
-
-Liveの自然文分類で不備がある場合はAI処理へ進まず、検索APIは422 `AI_SEARCH_CONFIGURATION_INVALID`、UIは運用者の設定確認が必要と表示する。分類の対象外や利用者の条件入力不足とは区別する。
-
-`externalStateChecked=false` は常に維持する。`ready=true` は提供元の実配置、認証/RBAC、永続先の可用性、実行時の利用可否、AI応答品質を証明しない。実環境受入やIssue #16全体の完了判定には使わない。2026-10-18の先行障害における最初のロック残留原因も、この設定検査やローカルの競合再現だけでは確定していない。
-
-Domainの`ITextStructurer`、`IDecisionProvider`、`IReranker`、`ISummarizer`をAPI/WorkerのDIへ登録する。業務層へ提供元JSONを渡さず、`StructuredText`、`Decisions`、`Ranking`、`GroundedText`を返す。実HTTPと決定論的Mockは同じ応答検証を通る。`Ai__Mode=Mock`の結果は`modelId=mock-v1`で区別し、使用トークン・推定費用は0。
-
-機能別プロンプト、分類正本への全分布保存、訂正競合、検索画面との結合は#10・#11、事例自動投稿は#13。現行の検索・Office取込・会話から推論を自動起動しない。既存投影の人物・事例と有効版の根拠を読む境界を提供する。新規文書版の構造化は#10で取込Jobの認可・版照合と統合する。
-
-`AiContext`はサーバー内部で作る。主体、Job ID、プロンプト版、分類体系版、データ版、根拠参照、候補SearchUnitを渡す。外部APIにこの型を直接公開しない。候補IDはSearchUnitのIDで、集約人物IDとは区別する。送信前に正本を読み、投影の要約ではなく検証済み根拠本文を組み立てる。会話内呼出しは現在の参加者・open状態・AI有効設定も確認する。出力の候補ID・根拠ID・候補と根拠の対応を照合するが、内容の意味的正しさや引用の妥当性は後続の品質評価が必要。
-
-Jev Choiceは要求した全選択肢、有限数0〜1、合計1（許容差1e-6）、最大確率のchoice、別のconfidenceを検証する。公式の`noul`を`YesProbability`へ写し、0も有効。`HasEvidence=false`のNoulは送信せず`Unknown/null`、停止・失敗は`AiResult`の状態で未実行と区別する。Noulしかなく全て根拠不足ならHTTP 0回で`NotEvaluated`。根拠充足の判断はサーバー側業務処理の責任で、確率0.5を勝手に未判定へ変換しない。
-
-Foundryは`json_schema`のstrict構造化出力を要求し、ローカルでもキー・型・IDを検証する。拒否、content_filter、length、異常JSON、スキーマ不一致、モデル不一致、ID捏造は成功にしない。上流のエラー本文・例外本文を利用者へ流さない。
-
-## 提供元と設定
-
-| 項目 | 契約 |
-|---|---|
-| Jev | `https://api.typesafe.ai/v1/systemone`のみ。リダイレクトなし、仲介APIなし。`jev-1.13.0`等の明示版のみ |
-| Jev秘密 | `KeyVault__Uri`、`Jev__SecretName`、32桁の`Jev__SecretVersion`を指定。Key Vault REST 2025-07-01で取得。キー本文の環境変数は読まない |
-| Foundry | Azure OpenAI v1 Chat Completions。`Foundry__Endpoint`はHTTPSの`*.openai.azure.com/`。Deploymentを指定 |
-| 認証 | Azureモードは`AZURE_CLIENT_ID`のUser-assigned Managed Identity。Foundryは`https://ai.azure.com/.default`、Key Vaultは`https://vault.azure.net/.default`。Demoからの明示Liveでは開発者のDefaultAzureCredential |
-| モデル固定 | `Foundry__ModelId`は応答の正確なmodel文字列、`ModelVersion`、`Region`、`Sku`、`OutputLimit`を実契約で確認。SKUはStandard/GlobalStandard/DataZoneStandard。Lunaが候補、Terraは明示比較用。未確認の実IDは設定しない |
-| 単価 | 提供元ごとの`InputUsdPerMillion`、`OutputUsdPerMillion`、共通の単価版・為替版・USD/JPYを明示。Jev出力単価0も設定値として保持 |
-
-latest/previewエイリアス・別モデルへの黙示フォールバックは拒否する。配置定義の`NoAutoUpgrade`と実配置の固定版が一致していることを#9で確認する。`ModelVersion`だけでサービスの配置内容を証明できるとは扱わない。対象モデルがv1 Chat Completions/strict schema/`max_completion_tokens`に対応しない場合は停止し、API方式・スキーマを別途変更してから再承認する。
-
-`AI_STOPPED=true`が既定。実送信は`AI_STOPPED=false`に加え`Ai__Mode=Live`、`AiUsage__LiveOptIn=true`が必要。UTC日次回数・トークン・推定円上限と単価/為替版は#2の設定を使用する。配置時は`scripts/cost_config.py`が`AiUsage__*`へ変換し、ローカルは`AI_*`も読む。両方ある場合は`AiUsage__*`が優先。API/Workerには同じ予算・単価設定を配布する。
-
-上限の既定は入力8,000、出力1,000、同時実行1、最大試行2、全試行合計30秒。設定可能な絶対上限は16,000/8,000/8/3/120秒。現行のtenant単位AccessFenceは認可変更との競合を防ぐため、実効同時実行をさらに1に制限する。停止設定は試行ごとに再確認し、進行中のリクエストは期限までに終了する。環境変数変更はプロセス再起動が必要。
+準備済みなら終了コード 0、不備があれば 1 で固定コードと設定名を返す。例として `OPENAI_KEY_REQUIRED`、`OPENAI_MODEL_INVALID` がある。外部接続・台帳操作を行わないため、`ready=true` でも認証、利用可能枠や応答品質は未確認。検索 API で設定エラーの場合は 422 `AI_SEARCH_CONFIGURATION_INVALID` を返し、条件に該当しない場合と区別する。
 
 ## 台帳・費用・不確定課金
 
@@ -59,20 +65,9 @@ latest/previewエイリアス・別モデルへの黙示フォールバックは
 
 送信試行ごとに最大入力＋最大出力トークンとその費用、1回、1実行枠を予約する。day・gate・reservationをETag条件付きの同一Transactional Batchで作成/更新し、競合時は最大20回のCAS再試行後に停止する。再起動・API/Worker並行・異なるモデルでも共通上限を使う。ローカル実送信では`Data__LocalPath`による永続台帳が必須。MemoryRecordStoreはfake HTTPテスト用。
 
-提供元がusageを返せば、推論結果の成否と無関係に精算する。429/5xx/切断/認証失敗/無効JSON/usage欠落等では課金の有無を断定せず、その試行の最大予約額を`uncertain`として残す。SDKの推論再試行は使わず共通実行層だけが429/5xx/切断を有限回再試行し、その都度新規予約する。401/403、スキーマ不一致等は再試行しない。Retry-Afterの秒・日時を尊重し、残り期限より長ければ再送せず失敗にする。
+上記は Ledger の日次構成。週次の回数・費用枠や留保額については [費用制御](development-cost-controls.md) を参照。入力の事前検査には送信 JSON の UTF-8 バイト数＋256を使う。実トークン数の測定値ではない。出力はリクエストの上限に加え、受信バイト数と応答の `usage.prompt_tokens` / `usage.completion_tokens` でも検査する。
 
-入力の事前検査はリクエストJSONのUTF-8バイト数＋256で保守的に見積もる。Jevにはmax-output指定がないため、質問/選択肢数・IDバイト数から固定応答の上限見積もりを検査する。Foundryには`max_completion_tokens`を渡す。受信本文にもバイト上限を設ける。モデル固有のtokenizerで測定した値ではなく、内部フレーミングや提供元の数え方による誤差は未測定。
-
-usage欠落時の計上は最大入力/出力の全予約量。実使用が契約上限内なら、トークン過大推定は0〜その予約量、円の過大推定は0〜予約額の範囲となる。提供元が予約上限を超えるusageを返した場合は実usageを記録し、将来の日もgateを停止する。料金改定・為替・割引/無料枠・サービス側上限違反を含む実請求の絶対上限は保証しない。推定額を請求額と呼ばず、Azure Budget通知とも区別する。
-
-予約は時間で自動返却しない。プロセス死亡時は実行枠も保持して停止する。API/Workerを全停止し、CosmosでrunIdに対応する予約とAccessFenceを確認した後に以下を実行する。これは使用量の返金・既存データ削除をしない。dayを跨いでも古い予約は元の日に残り、新規枠は新しいUTC日の予算を使う。
-
-```sh
-Recovery__ProcessesStopped=true Recovery__AiReservationId=ai-res-対象ID \
-  python3 scripts/run-env.py -- dotnet run --project src/Dse.Worker -- --recover-ai-slot
-```
-
-クラッシュで残ったAccessFenceは[既存の手動復旧](persistence.md)に従う。台帳精算と別パーティションのAiRun確定の間に死亡した場合、AiRunは`not_evaluated`等の未確定状態で残り得る。課金判断はrunIdで関連する予約を正本として照合し、成功結果を推測しない。上限超過gateの解除や不確定課金の減額は自動提供しない。契約調査・全停止・承認を経た保守作業とし、通常コマンドでは予算を戻さない。
+提供元から usage を取得できた場合は出力検証の成否にかかわらず記録する。取得できない場合は最大枠を用いた推定と区別する。請求額の確定には提供元との照合が必要。送信後の通信結果が不明な場合は使用枠を保持し、自動再試行しない。復旧にはプロセスと提供元側の停止を示す証跡が必要で、会計モードの変更では解除できない。アクセス制御用のロックは [手動復旧](persistence.md) を参照。
 
 ## 追跡・キャッシュ・縮退
 
@@ -80,30 +75,18 @@ Recovery__ProcessesStopped=true Recovery__AiReservationId=ai-res-対象ID \
 
 HTTPヘッダーで取得できた形式検証済みの要求IDを`providerRequestIds`へ保存する。Cosmos RUは既存repositoryの相関ID付きログで計測し、AiRunの`requestUnits`には現在集約していない（既定0をRU実測値と解釈しない）。
 
-成功結果だけを最大128件・5分のプロセス内キャッシュへ保存。入力/根拠版、モデル設定、プロンプト版、分類体系版、データ版、tenant/主体/sessionをキーへ含める。キャッシュ取得前も現在の正本・認可を再確認し、取得後も版を照合する。キャッシュ利用のAiRunは新規送信なしの`not_evaluated`、usage 0、`cachedFromRunId`を記録する。呼出し側の結果は`Succeeded`＋`Cached=true`で区別する。
+成功結果だけを最大128件・5分のプロセス内キャッシュへ保存。入力/根拠版、モデル設定、プロンプト版、分類体系版、データ版、tenant/主体/sessionをキーへ含める。キャッシュ取得前も現在の正本・認可を再確認し、取得後も版を照合する。検証済みの結果を再利用した AiRun は `succeeded`、`attemptCount=0`、使用量0、`cachedFromRunId` を記録する。[保存済みの成功応答](ai-result-replay.md)を使った場合は `cacheKind=durable` を付ける。実際の送信回数を集計するときは再利用分を除く。
 
-停止・予算枯渇・実行枠不足は`BudgetStopped`と理由を返す。呼出し開始後の失敗は`Failed`で、消費済み使用量を残す。これらを候補0件と表示しない。Jev停止時は手動条件/正規化語検索、Foundry停止時は一次候補へ縮退し、再順位付け成功や自動投稿として扱わない。この画面への結合は#11。
+停止・予算枯渇・実行枠不足は `BudgetStopped`、呼出し後の失敗は `Failed` として区別する。分類が使えない場合も手動条件検索が可能。再順位付け失敗を成功や候補0件として扱わず、別の AI へ切り替えない。
 
 ## 承認後のライブスモーク
 
-通常CIはfake HTTP/Mockのみで外部推論0回。以下は**今回実行していない**。#9で実行者・対象契約・承認参照・承認予算を確定してから、承認された環境で実行する。新規Azure展開をこのコマンドから行わない。
+通常の自動テストは Mock または模擬 HTTP で実行する。以下は Azure 専用の接続テストで、ローカル起動には不要。
 
-1. モデル固定設定、Jev固定secret版、MIのKey Vault Secrets User/Cognitive Services OpenAI User、Cosmos catalog書込権限、Authの架空人物Binding/Grantを確認する。キー本文を端末やIssueへ貼らない。
-2. `Data__Mode=Azure`、`Ai__Mode=Live`、停止解除、実送信opt-in、正のUTC日次上限・単価/為替版、`APPROVED_MONTHLY_BUDGET_JPY`を設定する。承認額内で両提供元の最大予約を確保できる値にする。
-3. `AiSmoke__Approved=true`、`AiSmoke__DummyOnly=true`、`AiSmoke__OperatorPersonId`、`AiSmoke__ApprovalReference`、`AiSmoke__Count=2`を明示する。`AiUsage__MaxAttempts=1`、`AiUsage__MaxInputTokens=8000`、`AiUsage__MaxOutputTokens=1000`と、同じ値の`AiSmoke__MaxInputTokens`/`AiSmoke__MaxOutputTokens`を指定する。より小さい上限も可能だが、構造応答見積もりを満たす必要がある。
-4. 次を1回実行する。固定ダミーのJev Choice 1件、Foundry構造化1件、最大2推論試行。承認情報をauditに保存する。正常時は終了0、片方でも失敗なら終了1。標準出力は状態とrun IDのみ。
-
-```sh
-python3 scripts/run-env.py -- dotnet run --project src/Dse.Worker -- --ai-smoke
-```
-
-5. AiRun・予約・プロバイダーusageを照合して結果を#9に記録し、停止とopt-in無効へ戻す。401/403なら認証/RBAC、429なら待機/クォータ、model/schema不一致なら固定設定/契約を調査する。未承認の別モデル・別APIへ切り替えない。
-
-Issue #9追加：`AiSmoke__Suite=connections`、`AiSmoke__Count=3`を明示すると、Jev Choice＋Noul 1リクエスト、Foundry構造化1、固定ダミー根拠の再順位付け1を検証する。既存basicの2件承認を3件承認として使わない。固定fixtureの変更／撤回は全推論前に拒否し、自動seedしない。最大3試行分の日次予約枠と、一時Manual Jobの自動retry=0を確認する。[Azure接続検証の実行手順](azure-validation.md#ai接続suite)を参照。ライブ実行は未実施。
-
-## 公式契約の確認元
-
-2026-09-28確認：[Jev API](https://docs.typesafe.ai/api)、[固定モデル](https://docs.typesafe.ai/models)、[Noul](https://docs.typesafe.ai/primitives/noul)、[Foundry Chat Completions](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/chatgpt?view=foundry-classic)、[構造化出力](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/structured-outputs?view=foundry-classic)、[Key Vault Get Secret](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/get-secret/get-secret?view=rest-keyvault-secrets-2025-07-01)。公開資料の応答fixtureは実契約の接続成功やAI品質測定を意味しない。
+1. [Azure 接続検証](azure-validation.md#ai接続suite)に従い、ダミー主体と権限、固定モデル、キーの参照、`Data__Mode=Azure`、`Ai__Mode=Live`、停止解除と送信許可を確認する。Ledger では承認予算、料金・為替と予約枠も確認する。
+2. `AiSmoke__Approved=true`、`AiSmoke__DummyOnly=true`、`AiSmoke__OperatorPersonId`、`AiSmoke__ApprovalReference` を設定する。`AiUsage__MaxAttempts=1`、入力上限8,000以下、出力上限1,000以下とし、`AiSmoke__MaxInputTokens` と `AiSmoke__MaxOutputTokens` を実行時の値に合わせる。
+3. `AiSmoke__Suite=basic` は `AiSmoke__Count=2` で分類と構造化を行う。`connections` は `AiSmoke__Count=3` で、架空の根拠を使う再順位付けも行う。承認された件数に限り、`dotnet run --project src/Dse.Worker -- --ai-smoke` を一度実行する。
+4. 監査と提供元の使用量を照合し、停止・送信許可の設定を戻す。過去の接続検証は今回の OpenAI 移行後の実測には含めない。
 
 ## 会計を使用しない通常運用
 
@@ -111,7 +94,7 @@ Issue #9追加：`AiSmoke__Suite=connections`、`AiSmoke__Count=3`を明示す�
 
 Disabledでは `MaxAttempts=1`、`MaxConcurrency=1` を必須とし、停止スイッチ・Live opt-in・モデル固定・入出力上限・timeoutを維持する。`aiExecution` はrun IDごとの二重送信防止用の状態で、金額・累積回数・日付別トークンを保存しない。共有 `system-ai-gate.active` は旧会計モードとの同時送信を防ぐ制御状態としてのみ使用し、`weeklyBudgetRequired` はDisabledの送信条件にしない。運用上の `aiRun` 監査（結果・request ID・当該処理の試行数）は残し、Disabledの推定費用はnullにする。
 
-timeout・通信結果不明では実行スロットを自動開放せず、自動再試行しない。既存の停止・提供元終了確認を伴うオフライン復旧でのみ開放する。業務分析復旧は各runに記録したaccountingModeから会計予約／実行状態を区別し、古い予約や別runを変更しない。Unknown mode、複数試行・同時実行設定はfail closedとする。
+タイムアウトや通信結果不明のときは実行枠を保持し、自動再試行しない。通常の復旧ではプロセスの停止と提供元の処理終了を確認する。業務分析復旧は各runに記録したaccountingModeから会計予約／実行状態を区別し、古い予約や別runを変更しない。Unknown mode、複数試行・同時実行設定はfail closedとする。
 
 Disabledの `--recover-ai-slot` には `Recovery__ProcessesStopped=true` に加え、`Recovery__ApiStopped` / `WorkerStopped` / `ProvidersStopped` の明示確認、`Recovery__ApprovalReference`、`StopEvidenceReference`、64桁SHA-256の `StopEvidenceSha256` が必要。API/Workerの停止だけでは、timeout後の提供元処理の終了確認に代えられない。復旧はこれらの証跡参照を実行状態に残す。確定したHTTP拒否では通常AIゲートと業務分析スロットを解放するが、同じ処理の自動再送は行わない。
 
@@ -119,4 +102,20 @@ Disabledの `--recover-ai-slot` には `Recovery__ProcessesStopped=true` に加�
 
 認証取得と推論送信はリクエスト単位のdispatch状態で区別する。送信前の認証失敗はスロットを解放し、送信後の結果不明は保持する。キャンセルと実送信の境界はCASで閉じ、非協調の認証取得がtimeout後に完了しても古い処理から推論を送信できない。
 
+匿名候補検索では、端末が切断された時点で送信済みの1回だけを既存の提供元タイムアウトまで受信・精算する。後続の分割は送信せず、候補や依頼用識別子も返さない。提供元自体の通信が途切れた場合は従来どおり結果不明として扱う。
+
+本修正以降、`AiService` から OpenAI へ送る各試行の [X-Client-Request-Id](https://developers.openai.com/api/reference/overview/) は、`openai-client-v1|{aiRun.id}|{1始まりの試行番号}` を UTF-8 で SHA-256 に変換した小文字の16進表記。応答ヘッダーが届かない場合も内部監査から再現できる。サポート照会用であり、送信や処理終了を証明する値ではない。氏名・相談内容・会話や案件の識別子は使用しない。
+
 既存Ledgerの業務分析設定ハッシュはAccountingMode導入前と同じ形を維持し、保存済みrunの再取得で推論を再送しない。Disabledは別ハッシュとなる。確定拒否は同時キャンセル時も実行ゲートを解放する。業務分析側のdeadlineが先に満了した場合、drafterの終了を最大12秒だけ待って送信前中断／確定拒否を引き継ぐ。確定できない状態は復旧要求を維持する。
+
+### ローカルデモで中断した匿名検索を放棄する場合
+
+提供元の結果を確認できず、旧リクエストの課金が不明なまま別の検索を行うことを利用者が明示的に了承した場合だけ、[専用コマンド](../src/Dse.Infrastructure/LocalRecordStore.CancelledMatch.cs)で対象1件を放棄できる。この操作は旧リクエストの停止、精算、再送を行わない。新たな検索には別途料金がかかり得る。`--recover-ai-slot` の証跡要件は変わらない。
+
+1. 対象のローカル API と Worker を停止し、自動再起動も止める。保存先を退避する。キューが空でアクセスのロックが解放され、唯一の保留が `matchInvitation` の `AI_CANCELLED` であることを確認する。送信試行は1回、再試行0回、使用量は推定、提供元のリクエスト識別子は空である必要がある。
+2. 専用のシェルで `DOTNET_ENVIRONMENT=Development`、`Data__Mode=Demo`、`Data__LocalPath` に対象の絶対パス、`AiUsage__AccountingMode=Disabled`、`AiUsage__Stopped=true`、`AiUsage__LiveOptIn=false`、`Ingestion__RunWorker=false` を設定する。API キーは不要。
+3. `Recovery__RunId` に対象の実行ID、`Recovery__SnapshotSha256` に停止後の `records.json` の SHA-256（小文字）、`Recovery__ApprovalReference` に承認記録の参照名を設定する。停止確認後に `Recovery__ProcessesStopped`、`Recovery__ApiStopped`、`Recovery__WorkerStopped` を、課金リスクの了承後に `Recovery__AcceptUnknownCharge` をそれぞれ `true` にする。
+4. ビルド済みの `dotnet src/Dse.Worker/bin/Release/net10.0/Dse.Worker.dll --abandon-local-match` を一度実行する。ファイルロック内で一致を検査し、上書き不可の `before-abandon-<runId>.json` を作ってから実行枠とゲートだけを更新する。バックアップはローカルに保管する。
+5. 失敗した `aiRun` が残り、対象の `aiExecution` が `state=uncertain`、`providerOutcome=unknown`、`resolution=localMatchAbandoned` となり、ゲートが空になったことを確認する。通常の環境で再起動し、必要な検索を別途画面で実行する。
+
+タイムアウト、別機能の実行、ほかの保留や進行中の作業がある場合、Ledger、Azure は対象外。[拒否条件のテスト](../tests/Dse.Tests/LocalCancelledMatchTests.cs)と[実際の中断記録](validation-results/20261229-engineering-matching/results.md#照合中の切断と復旧の範囲)を参照。

@@ -6,9 +6,9 @@
   "status": "pass",
   "visualReview": "pending",
   "artifact": {
-    "path": "/Users/nyanpass/.codex/.chatgpt-projects/g-p-6a58976f469c8191ad6fb19fc55cb475/dse-architecture-update/docs/diagrams/architecture.html",
-    "sha256": "21ae65377c2f1696a52e599c9eeaf6f4cff01af9729797b02cbfc921ba6d5be3",
-    "bytes": 708933
+    "path": "docs/diagrams/architecture.html",
+    "sha256": "9255d33062ef993d5dae682ff0a7cc6fd04042d2be93ffc90d579d4a6554dd80",
+    "bytes": 709010
   },
   "state": {
     "detail": "read",

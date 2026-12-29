@@ -42,6 +42,45 @@ public class RecordApiTests
         Assert.DoesNotContain(result!.Candidates, x => x.EntityId == "demo-person-01");
     }
     [Fact]
+    public async Task Workbook_progress_counts_successful_cells_across_all_run_pages_of_the_current_job()
+    {
+        using var factory = Factory();
+        using var client = factory.CreateClient();
+        var repo = factory.Services.GetRequiredService<IPrimaryRepository>();
+        var partition = RecordPartition.Catalog("demo");
+        var doc = (await repo.ReadAsync(partition, "demo-person-01-document", default))!;
+        var now = DateTimeOffset.UtcNow;
+        JsonObject Row(string kind, string id) => RecordJson.New(kind, id, "demo", IdentityResolver.Demo.PrincipalId, ["demo"], now);
+        var job = Row("job", "workbook-current");
+        job["status"] = "processing";
+        doc.Value["enrichmentJobId"] = job.Text("id");
+        doc.Value["aiState"] = "processing";
+        doc.Value["workbookCapture"] = new JsonObject { ["spanCount"] = 210, ["manifestBlobKey"] = "private" };
+        await repo.CommitAsync(partition, [RecordWrite.Replace(doc.Value, doc.ETag), RecordWrite.Create(job)], default);
+        var runs = Enumerable.Range(1, 205).Select(index =>
+        {
+            var run = Row("aiRun", $"progress-{index:D3}");
+            run["jobId"] = index == 205 ? "workbook-old" : job.Text("id");
+            run["operation"] = index == 204 ? "decide" : "structureWorkbook";
+            run["status"] = index == 203 ? "failed" : "succeeded";
+            run["trace"] = new JsonObject { ["evidenceIds"] = RecordJson.Array([index == 202 ? "cell-1" : $"cell-{index}"]) };
+            return RecordWrite.Create(run);
+        });
+        foreach (var chunk in runs.Chunk(100)) await repo.CommitAsync(partition, chunk, default);
+
+        const string path = "/api/v1/documents/demo-person-01-document/pipeline";
+        var result = (await client.GetFromJsonAsync<JsonObject>(path))!;
+        Assert.True(result["moreRuns"]!.GetValue<bool>());
+        Assert.Equal(100, result["runs"]!.AsArray().Count);
+        var capture = result["workbookCapture"]!.AsObject();
+        Assert.Equal(201, capture.Number("structuredEvidenceCount"));
+        Assert.Equal(0, capture.Number("processedEvidenceCount"));
+        Assert.Equal(0, capture.Number("batchCount"));
+        Assert.False(capture.ContainsKey("manifestBlobKey"));
+        client.DefaultRequestHeaders.Add("X-Demo-Person", "demo-person-02");
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(path)).StatusCode);
+    }
+    [Fact]
     public async Task Pipeline_trace_is_owner_only_and_withdrawal_remains_readable_to_self()
     {
         using var factory = Factory().WithWebHostBuilder(b => { b.UseSetting("Ai:Mode", "Mock"); b.UseSetting("AiUsage:Stopped", "false"); b.UseSetting("AiUsage:MaxOutputTokens", "3000"); });

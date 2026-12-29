@@ -46,6 +46,7 @@ public sealed class ProductionEvaluationPlanTests
     public void WeeklyStageIncludesNonRuntimeReserveAndKeepsDailyTokenGuard()
     {
         ProductionEvaluationPlan.RequireWeeklyBudget(250, 1680, 48, 0, 1220, 2000, 400000, 4500000);
+        Assert.Throws<InvalidOperationException>(() => ProductionEvaluationPlan.RequireWeeklyBudget(250, 1680, 48, 0, 1850, 2000, 0, 4500000));
         Assert.Throws<InvalidOperationException>(() => ProductionEvaluationPlan.RequireWeeklyBudget(250, 1680, 48, 0, 1990, 2000, 0, 4500000));
         Assert.Throws<InvalidOperationException>(() => ProductionEvaluationPlan.RequireWeeklyBudget(250, 1680, 48, 0, 1220, 2000, 4000000, 4500000));
         Assert.Throws<InvalidOperationException>(() => ProductionEvaluationPlan.RequireWeeklyBudget(1650, 1680, 48, 0, 1220, 2000, 0, 4500000));

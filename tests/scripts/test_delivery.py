@@ -42,7 +42,7 @@ class PreviewDeliveryTests(unittest.TestCase):
         env={e['name']:e['value'] for e in c['env']}
         self.assertEqual((env['Data__Mode'],env['Ai__Mode'],env['AiUsage__Stopped'],env['AiUsage__LiveOptIn']),('Demo','Mock','true','false'))
         self.assertTrue(env['Data__LocalPath'].startswith('/tmp/'));self.assertEqual(env['Ingestion__RunWorker'],'true')
-        self.assertFalse(any(k.startswith(('Cosmos','Storage','KeyVault','Foundry','AZURE_')) for k in env))
+        self.assertFalse(any(k.startswith(('Cosmos','Storage','KeyVault','Foundry','OpenAI','OPENAI_','AZURE_')) for k in env))
         self.assertEqual(p['configuration']['identitySettings'][0]['lifecycle'],'None')
         self.assertEqual(p['template']['scale']['maxReplicas'],1)
         self.assertTrue(d.owned_preview(SETTINGS,value,7))

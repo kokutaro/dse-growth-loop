@@ -5,7 +5,8 @@ namespace Dse.Infrastructure;
 
 // Admission/idempotency state only: no prices, cumulative calls/tokens, daily/weekly periods or budgets.
 // Share the active gate with legacy accounting so mixed-version deployments cannot send concurrently.
-// An uncertain provider execution stays pending until explicit offline recovery proves quiescence.
+// Never release an uncertain execution here. Normal offline recovery requires provider evidence.
+// LocalRecordStore separately supports abandoning one cancelled demo search with an unknown outcome.
 public sealed class AiExecutionGuard(IRecordStore store, TimeProvider clock)
 {
     public async Task<AiReservation> BeginAsync(string tenant, string runId, AiLimits limits, long input, long output, CancellationToken ct)

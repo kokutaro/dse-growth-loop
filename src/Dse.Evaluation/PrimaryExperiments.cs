@@ -76,7 +76,7 @@ public static class PrimaryExperiments
     {
         Runner.Validate(fixture, replay);
         if (split is not ("tuning" or "final") || inputs.Version != Version ||
-            inputs.Origin is not ("synthetic-experiment-inputs" or "recorded-jev-experiment-inputs") || inputs.DatasetSha256 != Runner.Hash(datasetPath) ||
+            inputs.Origin is not ("synthetic-experiment-inputs" or "recorded-jev-experiment-inputs" or "recorded-openai-experiment-inputs") || inputs.DatasetSha256 != Runner.Hash(datasetPath) ||
             inputs.Queries.Select(q => q.QuestionId).Distinct().Count() != inputs.Queries.Length)
             throw new ArgumentException("実験入力の版・出所・hash・質問IDを確認してください。");
         var rows = new List<PrimaryRow>();

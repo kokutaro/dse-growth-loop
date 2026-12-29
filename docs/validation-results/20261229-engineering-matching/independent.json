@@ -1,0 +1,265 @@
+{
+ "date": "2026-12-29",
+ "timezone": "Asia/Tokyo",
+ "environment": "engineering-only",
+ "model": "gpt-6-luna",
+ "rankingVersion": "invitation-ranking-v3",
+ "priorIngestion": {
+  "workbooks": 4,
+  "cells": 1026,
+  "projects": 28,
+  "successfulRequests": 116
+ },
+ "tests": [
+  {
+   "case": "vibration",
+   "field": "機械設計",
+   "title": "高速搬送を止めた直後だけワークが揺れる",
+   "summary": "搬送速度を上げたら、サーボの停止後にワークがしばらく揺れ、撮像を待つ時間が長くなりました。架台の剛性と軸の減速条件のどちらが影響しているか、どこで振動を測り、どう比較すればよいでしょうか。カメラを動かすタイミングも見直したいです。",
+   "timeJst": "2026/12/29 18:58",
+   "elapsedSeconds": 27.4,
+   "projectCounts": [
+    12,
+    11,
+    5
+   ],
+   "calls": 3,
+   "inputTokens": 10962,
+   "outputTokens": 3591,
+   "wordSearch": [
+    "M01",
+    "M02",
+    "E02"
+   ],
+   "rank": [
+    {
+     "order": 1,
+     "tag": "M01",
+     "match": {
+      "relevance": "direct",
+      "role": "contributor",
+      "periodBand": "twoYearsPlus",
+      "topic": null
+     },
+     "projects": [
+      6,
+      7
+     ],
+     "months": 48,
+     "recalculated": 94
+    },
+    {
+     "order": 2,
+     "tag": "E02",
+     "match": {
+      "relevance": "direct",
+      "role": "contributor",
+      "periodBand": "twoYearsPlus",
+      "topic": null,
+      "activity": "implementation"
+     },
+     "projects": [
+      6,
+      7
+     ],
+     "months": 27,
+     "recalculated": 94
+    },
+    {
+     "order": 3,
+     "tag": "E01",
+     "match": {
+      "relevance": "inferred",
+      "role": "contributor",
+      "periodBand": "twoYearsPlus",
+      "topic": null,
+      "confidence": "moderate",
+      "support": [
+       "projectWork"
+      ]
+     },
+     "projects": [
+      7
+     ],
+     "months": 24,
+     "recalculated": 70
+    }
+   ]
+  },
+  {
+   "case": "wiring",
+   "field": "機械設計",
+   "title": "板金カバーを外すときに工具と配線がぶつかる",
+   "summary": "検査機の保守で側面のねじを緩めると、ドライバーが基板のケーブルに当たります。ステージの動きを妨げず、配線を抜かずに整備したいです。板金筐体の分割位置、固定金具、コネクターの向きをどう決めて、着脱作業を検証すればよいですか。",
+   "timeJst": "2026/12/29 18:58",
+   "elapsedSeconds": 24.5,
+   "projectCounts": [
+    12,
+    11,
+    5
+   ],
+   "calls": 3,
+   "inputTokens": 10968,
+   "outputTokens": 3037,
+   "wordSearch": [
+    "M01",
+    "M02"
+   ],
+   "rank": [
+    {
+     "order": 1,
+     "tag": "M02",
+     "match": {
+      "relevance": "direct",
+      "role": "contributor",
+      "periodBand": "oneToTwoYears",
+      "topic": "カバー",
+      "activity": "design"
+     },
+     "projects": [
+      4,
+      6
+     ],
+     "months": 21,
+     "recalculated": 90
+    },
+    {
+     "order": 2,
+     "tag": "M01",
+     "match": {
+      "relevance": "related",
+      "role": "lead",
+      "periodBand": "twoYearsPlus",
+      "topic": "ステージ",
+      "activity": "design"
+     },
+     "projects": [
+      2,
+      4,
+      5,
+      7
+     ],
+     "months": 90,
+     "recalculated": 85
+    }
+   ]
+  },
+  {
+   "case": "noise",
+   "field": "電子技術",
+   "title": "モーター起動時にセンサー基板の電源にノイズが乗る",
+   "summary": "モーターが回り始める瞬間だけ、センサーの読み値が跳ねます。降圧電源の出力変動と基板の配線から回り込むノイズを切り分けたいです。オシロスコープで電源と信号をどう測り、負荷を変えた試験や基板の配線見直しをどう進めますか。",
+   "timeJst": "2026/12/29 18:59",
+   "elapsedSeconds": 36.4,
+   "projectCounts": [
+    12,
+    11,
+    5
+   ],
+   "calls": 3,
+   "inputTokens": 10965,
+   "outputTokens": 5151,
+   "wordSearch": [
+    "E01",
+    "M01",
+    "E02"
+   ],
+   "rank": [
+    {
+     "order": 1,
+     "tag": "E01",
+     "match": {
+      "relevance": "direct",
+      "role": "lead",
+      "periodBand": "twoYearsPlus",
+      "topic": null,
+      "activity": "design"
+     },
+     "projects": [
+      3,
+      7
+     ],
+     "months": 42,
+     "recalculated": 100
+    },
+    {
+     "order": 2,
+     "tag": "E02",
+     "match": {
+      "relevance": "inferred",
+      "role": "contributor",
+      "periodBand": "twoYearsPlus",
+      "topic": "オシロスコープ",
+      "activity": "testing",
+      "confidence": "high",
+      "support": [
+       "projectWork",
+       "acquiredSkill",
+       "multipleProjects"
+      ]
+     },
+     "projects": [
+      1,
+      6,
+      7
+     ],
+     "months": 39,
+     "recalculated": 86
+    }
+   ]
+  },
+  {
+   "case": "pixels",
+   "field": "電子技術",
+   "title": "ラインカメラのFPGAで行末の画素が欠ける",
+   "summary": "ラインカメラからLVDSで受けた画像で、行の最後の数画素だけが欠けます。受信用と画像処理用のクロックが違うため、FIFOの読み出しか画素カウンターの境界を疑っています。SystemVerilogのテストベンチと実機の波形でどう再現して原因を絞れますか。",
+   "timeJst": "2026/12/29 19:00",
+   "elapsedSeconds": 25.5,
+   "projectCounts": [
+    12,
+    11,
+    5
+   ],
+   "calls": 3,
+   "inputTokens": 10932,
+   "outputTokens": 3383,
+   "wordSearch": [
+    "E02"
+   ],
+   "rank": [
+    {
+     "order": 1,
+     "tag": "E02",
+     "match": {
+      "relevance": "direct",
+      "role": "contributor",
+      "periodBand": "oneToTwoYears",
+      "topic": "FPGA",
+      "activity": "design"
+     },
+     "projects": [
+      5,
+      6
+     ],
+     "months": 21,
+     "recalculated": 90
+    },
+    {
+     "order": 2,
+     "tag": "E01",
+     "match": {
+      "relevance": "related",
+      "role": "contributor",
+      "periodBand": "twoYearsPlus",
+      "topic": null
+     },
+     "projects": [
+      7
+     ],
+     "months": 24,
+     "recalculated": 79
+    }
+   ]
+  }
+ ]
+}

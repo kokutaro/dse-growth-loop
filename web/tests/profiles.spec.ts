@@ -1,23 +1,222 @@
 import { test, expect } from "@playwright/test";
 import path from "node:path";
 
-test("全セル上限を超えるXLSXは原文を保持して理由付き保留となり部分案件を公開しない", async ({ page, request }) => {
+test("根拠が100件を超えるXLSXは原文を保持して自動分割し、全件を構造化する", async ({ page, request }) => {
+  test.setTimeout(60000);
   await page.goto("/validation.html");
   await page.getByLabel("文書名", { exact: true }).fill("全テキスト上限の架空プロフィール");
   await page.getByLabel("原本ファイル").setInputFiles(path.resolve("tests/fixtures/internal-resume.xlsx"));
   const accepted = page.waitForResponse(r => r.url().endsWith("/api/v1/documents") && r.request().method() === "POST");
   await page.getByRole("button", { name: "アップロード", exact: true }).click();
   const { documentId } = await (await accepted).json();
-  await expect(page.locator(".documents")).toContainText("WORKBOOK_AI_EVIDENCE_LIMIT", { timeout: 30000 });
+  await expect(page.locator(".documents")).toContainText("検索投影済み", { timeout: 45000 });
   await expect(page.locator(".documents")).toContainText("説明タブ専用スキル");
   await expect(page.locator(".documents")).toContainText("Postgre SQL 16");
   const pipeline = await (await request.get(`/api/v1/documents/${documentId}/pipeline`)).json();
   expect(pipeline.workbookCapture.sheets).toEqual(["説明専用", "02. スキル記入シート(例つき)", "説明補足"]);
   expect(pipeline.workbookCapture.spanCount).toBeGreaterThan(100);
-  expect(pipeline.job.status).toBe("needs_review");
-  expect(pipeline.job.lastErrorCode).toBe("WORKBOOK_AI_EVIDENCE_LIMIT");
+  expect(pipeline.workbookCapture.maxEvidence).toBe(100);
+  const { spanCount, maxEvidence, processedEvidenceCount, batchCount } = pipeline.workbookCapture;
+  expect(pipeline.workbookCapture.structuredEvidenceCount).toBe(spanCount);
+  expect(processedEvidenceCount).toBe(spanCount);
+  expect(batchCount).toBeGreaterThanOrEqual(Math.ceil(spanCount / maxEvidence));
+  const batches = pipeline.runs.filter((run: { operation: string }) => run.operation === "structureWorkbook");
+  expect(batches).toHaveLength(batchCount);
+  const ids = new Set<string>();
+  for (const batch of batches) {
+    expect(batch.status).toBe("succeeded");
+    expect(batch.trace.promptVersion).toBe("workbook-batch-v3");
+    expect(batch.trace.evidenceIds.length).toBeGreaterThan(0);
+    expect(batch.trace.evidenceIds.length).toBeLessThanOrEqual(maxEvidence);
+    for (const id of batch.trace.evidenceIds) {
+      expect(ids.has(id)).toBe(false);
+      ids.add(id);
+    }
+  }
+  expect(ids.size).toBe(spanCount);
+  await expect(page.locator(".documents")).toContainText(`Excelの根拠${spanCount}件を${batchCount}回で処理し、全${spanCount}件の照合が完了しました。`);
+  await expect(page.locator(".documents .evidence-text")).toHaveCount(spanCount);
+  await expect(page.getByRole("button", { name: "構造化・分類を再実行" })).toHaveCount(0);
+  expect(pipeline.job.status).toBe("ready");
+  expect(pipeline.job.lastErrorCode).toBeNull();
   await page.getByRole("button", { name: "プロフィールを更新", exact: true }).click();
-  await expect(page.getByTestId(documentId)).toHaveCount(0);
+  await expect(page.getByTestId(documentId).first()).toContainText("案件外の原文文脈");
+});
+
+test("101シートの通常取込で100件を超える履歴、全出典、本人の全経験を確認できる", async ({ page, request }) => {
+  test.setTimeout(120000);
+  const source = Array.from({ length: 101 }, (_, i) => "架空の業務記録" + String(i + 1).padStart(3, "0"));
+  const memberSkillReads: string[] = [];
+  page.on("request", r => { if (r.url().endsWith("/skill-fragments")) memberSkillReads.push(r.url()); });
+  await page.goto("/#profile");
+  const documents = page.getByRole("region", { name: "文書を取り込む" });
+  await documents.getByLabel("文書名", { exact: true }).fill("複数ページの架空職歴");
+  await documents.getByLabel("原本ファイル").setInputFiles(path.resolve("tests/fixtures/many-sheets.xlsx"));
+  const accepted = page.waitForResponse(r => r.url().endsWith("/api/v1/documents") && r.request().method() === "POST");
+  await documents.getByRole("button", { name: "アップロード", exact: true }).click();
+  const { documentId } = await (await accepted).json();
+  await expect(documents.getByRole("status")).toContainText(/検索投影済み|確認待ち|保留|失敗|取り消し/, { timeout: 90000 });
+  await expect(documents).toContainText("Excelの根拠101件を101回で処理し、全101件の照合が完了しました。");
+  const result = await (await request.get(`/api/v1/documents/${documentId}/pipeline`)).json();
+  expect(result.workbookCapture).toMatchObject({ spanCount: 101, structuredEvidenceCount: 101, processedEvidenceCount: 101, batchCount: 101 });
+  expect(result.runs).toHaveLength(100);
+  expect(result.moreRuns).toBe(true);
+  await documents.getByText("各段階の成否・根拠・モデル版").click();
+  await expect(documents.getByText("最初の100件を表示しています。")).toBeVisible();
+  const preview = documents.locator(".evidence-text");
+  await expect(preview).toHaveCount(source.length);
+  expect((await preview.allTextContents()).sort()).toEqual(source);
+  await expect(documents.getByRole("button", { name: "技能候補の元になる断片を確認" })).toHaveCount(0);
+  expect(memberSkillReads).toEqual([]);
+  await page.getByRole("button", { name: "プロフィールを更新", exact: true }).click();
+  const descriptions = page.getByTestId(documentId).getByLabel("経験の説明");
+  await expect(descriptions).toHaveCount(source.length, { timeout: 10000 });
+  expect((await descriptions.evaluateAll(nodes => nodes.map(node => (node as HTMLTextAreaElement).value))).sort()).toEqual(source);
+  await expect(page.locator(".profiles").getByRole("alert")).toHaveCount(0);
+});
+
+test("旧20件上限の資料を再実行し、全履歴の集計による進捗と管理者の技能確認を区別する", async ({ page }) => {
+  let state = "needs_review", writes = 0, skillReads = 0;
+  const previewReads: (string | null)[] = [];
+  const doc = { id: "long-book", title: "大きな架空資料", sourceVersion: 1, activeVersion: 1, status: "ready" };
+  await page.route("**/api/**", route => {
+    const req = route.request(), url = new URL(req.url()).pathname;
+    if (req.method() !== "GET") {
+      expect(url).toBe("/api/v1/jobs/held/retry");
+      writes++;
+      state = "processing";
+      return route.fulfill({ status: 202, json: { jobId: "retry-job", status: "queued" } });
+    }
+    if (url === "/api/config") return route.fulfill({ json: { mode: "Demo" } });
+    if (url === "/api/v1/upload-context") return route.fulfill({ json: {
+      personId: "demo-person-01", departmentId: "fixture", scopeIds: ["demo"], maxBytes: 1048576, canReviewSkills: true,
+    } });
+    if (url === "/api/v1/documents") return route.fulfill({ json: { items: [doc], continuationToken: null } });
+    const held = state === "needs_review", ready = state === "ready", id = held ? "held" : "retry-job";
+    if (url === "/api/v1/documents/long-book") return route.fulfill({ json: { ...doc, enrichmentJobId: id } });
+    if (url.endsWith("/pipeline")) return route.fulfill({ json: {
+      processingMode: "fixture", sourceVersion: 1, moreRuns: !held,
+      job: { id, status: state, etag: '"job-etag"', lastErrorCode: held ? "PROFILE_FRAGMENT_LIMIT" : null },
+      workbookCapture: { spanCount: 110, maxEvidence: 100, structuredEvidenceCount: held ? 0 : 110,
+        processedEvidenceCount: ready ? 110 : 0, batchCount: ready ? 110 : 0 },
+      runs: held ? [] : Array.from({ length: 100 }, (_, i) => ({
+        id: "batch-" + i, operation: "structureWorkbook", status: "succeeded", trace: { evidenceIds: ["cell-" + i] },
+      })),
+    } });
+    if (url.endsWith("/skill-fragments")) {
+      skillReads++;
+      return route.fulfill({ json: { items: Array.from({ length: 110 }, (_, i) => ({
+        id: "fragment-" + i, description: "架空の技能確認 " + i, contentOnly: true, historyOnly: false,
+      })) } });
+    }
+    if (ready && url.endsWith("/evidence")) {
+      const cursor = new URL(req.url()).searchParams.get("continuationToken");
+      previewReads.push(cursor);
+      if (previewReads.length === 2) return route.fulfill({ status: 429, headers: { "Retry-After": "1" }, json: {} });
+      return route.fulfill({ json: {
+        items: Array.from({ length: cursor ? 10 : 100 }, (_, i) => ({
+          id: "cell-" + (i + (cursor ? 100 : 0)), location: { label: "架空職歴" }, text: "架空の業務記録",
+        })),
+        continuationToken: cursor ? null : "next",
+      } });
+    }
+    return route.fulfill({ json: { items: [], continuationToken: null } });
+  });
+  await page.goto("/#profile");
+  const documents = page.getByRole("region", { name: "文書を取り込む" });
+  await documents.getByRole("button", { name: "資料一覧を更新" }).click();
+  await documents.getByRole("button", { name: /大きな架空資料/ }).click();
+  await expect(documents).toContainText("以前の20件の上限");
+  await documents.getByRole("button", { name: "構造化・分類を再実行" }).click();
+  await expect(documents).toContainText("構造化済みの根拠 110 / 110件");
+  await expect(documents.getByRole("progressbar")).toHaveAttribute("value", "110");
+  await expect(documents).toContainText("分類と検索への反映が終わるまでお待ちください");
+  await expect(documents).not.toContainText("表示中の履歴のみ");
+  await expect(documents).not.toContainText("照合が完了");
+  expect(skillReads).toBe(0);
+  state = "ready";
+  await documents.getByRole("button", { name: "進捗を更新" }).click();
+  await expect(documents).toContainText("全110件の照合が完了しました");
+  await expect(documents.getByRole("link", { name: "この断片の保存済み抽出を確認する" })).toHaveCount(110);
+  await expect(documents.locator(".evidence-text")).toHaveCount(110);
+  expect(previewReads).toEqual([null, "next", "next"]);
+  await expect(documents.getByRole("alert")).toHaveCount(0);
+  await expect(documents).not.toContainText("続きから再開します");
+  expect(skillReads).toBe(1);
+  expect(writes).toBe(1);
+});
+
+test("旧上限で保留中のExcelを再アップロードせず再実行し、5分経過後も353件の完了を確認する", async ({ page }) => {
+  let state = "needs_review";
+  let polls = 0, busyOnce = true;
+  const writes: string[] = [];
+  const doc = { id: "fixture-book", title: "保留中の架空職歴表", sourceVersion: 1, activeVersion: 1, status: "ready" };
+  await page.route("**/api/**", route => {
+    const req = route.request();
+    const url = new URL(req.url()).pathname;
+    if (req.method() !== "GET") {
+      writes.push(req.method() + " " + url);
+      expect(req.headers()["if-match"]).toBe('"old-etag"');
+      expect(req.headers()["idempotency-key"]).toBeTruthy();
+      state = "processing";
+      return route.fulfill({ status: 202, json: { jobId: "retry-job", status: "queued" } });
+    }
+    if (url === "/api/config") return route.fulfill({ json: { mode: "Demo" } });
+    if (url === "/api/v1/upload-context") return route.fulfill({ json: {
+      personId: "demo-person-01", departmentId: "fixture", scopeIds: ["demo"], maxBytes: 1048576,
+    } });
+    if (url === "/api/v1/documents") return route.fulfill({ json: { items: [doc], continuationToken: null } });
+    const held = state === "needs_review";
+    const id = held ? "old-job" : "retry-job";
+    if (url === "/api/v1/documents/fixture-book") return route.fulfill({ json: { ...doc, enrichmentJobId: id } });
+    if (url === "/api/v1/documents/fixture-book/pipeline") {
+      polls++;
+      if (state === "processing" && busyOnce) {
+        busyOnce = false;
+        return route.fulfill({ status: 503, json: { code: "ACCESS_BUSY", retryable: true } });
+      }
+      const first = Array.from({ length: 100 }, (_, i) => "cell-" + i);
+      return route.fulfill({ json: {
+        processingMode: "fixture", sourceVersion: 1,
+        job: { id, status: state, etag: '"old-etag"', lastErrorCode: held ? "WORKBOOK_AI_EVIDENCE_LIMIT" : null },
+        workbookCapture: { spanCount: 353, maxEvidence: 100, ...(state === "ready" ? { processedEvidenceCount: 353, batchCount: 5 } : {}) },
+        runs: held ? [] : [
+          { id: "batch-1", operation: "structureWorkbook", status: "succeeded", trace: { evidenceIds: first } },
+          { id: "batch-2", operation: "structureWorkbook", status: "failed", trace: { evidenceIds: ["cell-100"] } },
+          { id: "classify", operation: "decide", status: "succeeded", trace: { evidenceIds: ["cell-101"] } },
+        ],
+      } });
+    }
+    return route.fulfill({ json: { items: [], continuationToken: null } });
+  });
+  await page.clock.install({ time: new Date("2026-10-11T12:00:00Z") });
+  await page.clock.pauseAt(new Date("2026-10-11T12:00:10Z"));
+  await page.goto("/#profile");
+  const documents = page.getByRole("region", { name: "文書を取り込む" });
+  await documents.getByRole("button", { name: "資料一覧を更新" }).click();
+  await documents.getByRole("button", { name: /保留中の架空職歴表/ }).click();
+  await expect(documents).toContainText("再アップロードは不要です");
+  expect(writes).toEqual([]);
+  const retry = documents.getByRole("button", { name: "構造化・分類を再実行" });
+  const contended = page.waitForResponse(r => r.url().endsWith("/fixture-book/pipeline") && r.status() === 503);
+  await retry.click();
+  await contended;
+  await expect(documents.getByRole("status")).toContainText("進捗を自動で確認");
+  await expect(retry).toHaveCount(0);
+  await page.clock.fastForward(5000);
+  await expect(documents).toContainText("構造化済みの根拠 100 / 353件");
+  await expect(documents).toContainText("1回あたり最大100件に自動分割");
+  await expect(documents).not.toContainText("WORKBOOK_AI_EVIDENCE_LIMIT");
+  await expect(retry).toHaveCount(0);
+  state = "ready";
+  await page.clock.fastForward(360000);
+  await expect(documents).toContainText("Excelの根拠353件を5回で処理し、全353件の照合が完了しました。");
+  await expect(documents).toContainText("検索投影済み");
+  await expect(documents.getByRole("alert")).toHaveCount(0);
+  const done = polls;
+  await page.clock.fastForward(60000);
+  expect(polls).toBe(done);
+  expect(writes).toEqual(["POST /api/v1/jobs/old-job/retry"]);
 });
 
 test("副業務を原文付きの検索断片として追加し経験月数を重複加算しない", async ({ page }) => {

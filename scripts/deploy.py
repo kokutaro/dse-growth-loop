@@ -10,7 +10,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from env_config import ROOT, load_env
-from cost_config import integer, parameters as cost_parameters
+from cost_config import integer, openai_secret_version, parameters as cost_parameters
 
 RG = "dse-growth-loop-rg"
 
@@ -61,6 +61,8 @@ def analysis_execution_template(snapshot, person_id, run_id, cutoff):
     if (any(not isinstance(name, str) or not name for name in names) or len(names) != len(set(names)) or
             any(('value' in item) == ('secretRef' in item) or not isinstance(item.get('value', item.get('secretRef')), str) for item in env)):
         raise ValueError('analysis environment must contain unique names with value or secretRef')
+    if any(item['name'].upper() == 'OPENAI_API_KEY' and not item.get('secretRef') for item in env):
+        raise ValueError('analysis requires an OpenAI secret reference')
     overrides = {'BusinessAnalysis__PersonId': person_id, 'BusinessAnalysis__RunId': run_id,
                  'BusinessAnalysis__Cutoff': timestamp.astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')}
     container['env'] = [item for item in env if item['name'] not in overrides]
@@ -106,7 +108,9 @@ def main():
         return
     if any(value is not None for value in analysis_args):
         parser.error('--analysis-* inputs are only valid with analysis-plan')
-    env = load_env(args.env_file)
+    env = dict(os.environ) if args.action == "validate" else load_env(args.env_file)
+    # Local API credentials must never reach Docker, Azure CLI, or ARM parameters.
+    env = {key: value for key, value in env.items() if key.upper() != "OPENAI_API_KEY"}
 
     def run(command, capture=False):
         return subprocess.run(command, cwd=ROOT, env=env, check=True, text=True, capture_output=capture)
@@ -162,18 +166,15 @@ def main():
     include_apps = args.action == "apps" or args.include_apps
     values = {
         "resourceGroupName": RG, "location": location,
-        "foundryLocation": env.get("FOUNDRY_LOCATION", location),
         "deployApplications": include_apps, "imageTag": tag,
         "entraTenantId": env.get("Auth__TenantId", ""), "entraClientId": env.get("Auth__ClientId", ""),
         "allowedObjectIds": [value for key, value in sorted(env.items()) if re.fullmatch(r"Auth__AllowedObjectIds__\d+", key) and value],
-        "modelName": env.get("FOUNDRY_MODEL_NAME", ""), "modelVersion": env.get("FOUNDRY_MODEL_VERSION", ""),
-        "modelDeploymentName": env.get("Foundry__Deployment", ""),
-        "modelSku": env.get("FOUNDRY_MODEL_SKU", "GlobalStandard"),
-        "modelCapacity": int(env.get("FOUNDRY_MODEL_CAPACITY", "1")),
     }
     try:
         values.update(cost_parameters(env))
         values["runtimeSettings"].extend(identity_settings(env))
+        if include_apps and env.get("Ai__Mode") == "Live":
+            values["openAiSecretVersion"] = openai_secret_version(env)
     except ValueError as error:
         parser.error(str(error))
     if include_apps:
@@ -181,8 +182,6 @@ def main():
             parser.error("apps には Auth__TenantId、Auth__ClientId、Auth__AllowedObjectIds__0 以降が必要です。")
         if len(values["allowedObjectIds"]) != 1:
             parser.error("初期のAzure検証環境は許可ユーザー1名に限定してください。")
-    if values["modelDeploymentName"] and not (values["modelName"] and values["modelVersion"]):
-        parser.error("モデル配置時は FOUNDRY_MODEL_NAME と FOUNDRY_MODEL_VERSION が必要です。")
     parameters = {"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
                   "contentVersion": "1.0.0.0", "parameters": {k: {"value": v} for k, v in values.items()}}
     with tempfile.TemporaryDirectory(prefix="dse-parameters-") as folder:

@@ -79,6 +79,7 @@ builder.Services.AddRateLimiter(o => o.AddPolicy("chatConnections", context => R
     _ => new FixedWindowRateLimiterOptions { PermitLimit = 120, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })));
 builder.Services.AddHealthChecks().AddCheck<CatalogHealthCheck>("catalog", tags: ["ready"]);
 var app = builder.Build();
+Dse.Api.TailnetPreview.Configure(app, demo);
 app.UseMiddleware<Dse.Api.OperationMeasurementsMiddleware>();
 app.UseExceptionHandler(handler => handler.Run(async context =>
 {
@@ -105,6 +106,10 @@ app.Use(async (context, next) =>
 app.Use(async (context, next) =>
 {
     var limit = (context.Request.Path == "/api/v1/documents" || context.Request.Path.StartsWithSegments("/api/v1/documents") && context.Request.Path.Value!.EndsWith("/versions",StringComparison.Ordinal) || context.Request.Path.StartsWithSegments("/api/v1/admin/test-people") && context.Request.Path.Value!.EndsWith("/documents",StringComparison.Ordinal)) && HttpMethods.IsPost(context.Request.Method) ? uploadLimits.OriginalBytes + 65536 : 32 * 1024;
+    if (HttpMethods.IsPatch(context.Request.Method) &&
+        context.Request.Path.StartsWithSegments("/api/v1/people", out var remaining) &&
+        remaining.Value is { Length: > 1 } personPath && RecordJson.IsId(personPath[1..]))
+        limit = 10 * 1024 * 1024;
     var feature = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
     if (feature is { IsReadOnly: false }) feature.MaxRequestBodySize = limit;
     if (context.Request.ContentLength > limit) { await ApiProblem.Result(context, 413).ExecuteAsync(context); return; }
@@ -124,7 +129,16 @@ app.UseAuthorization();
 app.UseRateLimiter();
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") });
-app.MapGet("/api/config", () => new { mode = demo ? "Demo" : "Azure", tenantId, clientId, scope = $"api://{clientId}/access_as_user" });
+app.MapGet("/api/config", () => new
+{
+    mode = demo ? "Demo" : "Azure", tenantId, clientId, scope = $"api://{clientId}/access_as_user",
+    demoEngineers = demo && builder.Configuration["Data:EngineeringDemo"] == "true" ? EngineeringDemo.Options : [],
+    demoEngineersOnly = demo && builder.Configuration["Data:EngineeringOnly"] == "true",
+    // The warning reflects the configured opt-in. An invalid AI budget must not block sign-in or manual search.
+    openAiLive = builder.Configuration["Ai:Mode"] == "Live" &&
+        bool.TryParse(builder.Configuration["AiUsage:Stopped"] ?? builder.Configuration["AI_STOPPED"], out var stopped) && !stopped &&
+        bool.TryParse(builder.Configuration["AiUsage:LiveOptIn"], out var optedIn) && optedIn
+});
 app.Use(async (context, next) =>
 {
     if (context.Request.Path.StartsWithSegments("/api") && context.Request.Path != "/api/config")
@@ -138,7 +152,7 @@ app.Use(async (context, next) =>
                 throw new DomainException(403, "FORBIDDEN");
         }
         var authority = context.RequestServices.GetRequiredService<AuthorityProvider>();
-        var actor = demo ? await authority.RequireAsync(DemoActor.Resolve(context), context.RequestAborted)
+        var actor = demo ? await authority.RequireAsync(DemoActor.Resolve(context, builder.Configuration), context.RequestAborted)
             : await authority.ClaimsAsync(context.User.FindFirst("tid")?.Value ?? "", context.User.FindFirst("oid")?.Value ?? "", context.RequestAborted);
         context.Items[typeof(ActorAccess)] = actor;
         WorkspaceIsolation.Require(actor, context.Request.Path.Value ?? "", demo,

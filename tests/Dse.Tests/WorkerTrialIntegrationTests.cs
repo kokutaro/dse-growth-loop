@@ -33,7 +33,7 @@ public partial class AiTests
             new{schema="Job",value=(await h.Store.ReadAsync(p,job.Text("id"),default))!.Value.Copy()}};
         var originalPerson=(await h.Store.ReadAsync(p,IdentityResolver.Demo.PersonId,default))!;
         await h.Queue.SendAsync(new("demo",job.Text("id"),1),default);
-        var config=Config();config["AiUsage:AccountingMode"]="Disabled";config["AiUsage:MaxInputTokens"]="10240";config["AiUsage:MaxOutputTokens"]="4096";config["Jev:OutputLimit"]="4096";config["Foundry:OutputLimit"]="4096";
+        var config=Config();config["AiUsage:AccountingMode"]="Disabled";config["AiUsage:MaxInputTokens"]="10240";config["AiUsage:MaxOutputTokens"]="4096";config["OpenAI:OutputLimit"]="4096";
         var probeConfig=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
             ["Data:Mode"]="Azure",["Diagnostics:WorkerTrial:Enabled"]="true",["Diagnostics:WorkerTrial:Id"]=trial,
             ["Diagnostics:WorkerTrial:WorkflowId"]=workflow,["Diagnostics:WorkerTrial:DocumentId"]=document,

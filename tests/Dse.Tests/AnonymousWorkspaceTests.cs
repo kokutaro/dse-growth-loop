@@ -7,7 +7,7 @@ using Xunit;
 
 namespace Dse.Tests;
 
-public sealed class AnonymousWorkspaceTests
+public sealed partial class AnonymousWorkspaceTests
 {
     private static string Key() => Guid.NewGuid().ToString("N");
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -20,7 +20,7 @@ public sealed class AnonymousWorkspaceTests
                 nouls.ToDictionary(q => q.Id,_ => new NoulAnswer(NoulState.Unknown,null))),"fixture-classify",null));
     }
     private sealed record Setup(IPrimaryRepository Repo,IRecordStore Store,AccessFence Fence,ConversationService Chat,AnonymousWorkspaceService Workspace,ActorAccess Owner,ActorAccess Guest,string Room,string Challenge,string Sid,IConfiguration Config);
-    private static async Task<Setup> Create(bool azure = false)
+    private static async Task<Setup> Create(bool azure = false, AnonymousWorkspaceCreate? question = null)
     {
         const string azureTenant = "11111111-1111-4111-8111-111111111111"; var tenant = azure ? azureTenant : "demo";
         var settings = new Dictionary<string,string?> { ["Data:Mode"] = azure ? "Azure" : "Demo",["Ai:Mode"] = "Mock",["Workspace:LegacyApisRestricted"] = "true" };
@@ -42,7 +42,7 @@ public sealed class AnonymousWorkspaceTests
         var fence = new AccessFence(repo); var chat = new ConversationService(repo,new(),identities,TimeProvider.System,fence); var ai = new FakeAi();
         var knowledge = new KnowledgeService(repo,store,chat,fence,ai,ai,identities,config,TimeProvider.System);
         var workspace = new AnonymousWorkspaceService(repo,new MemoryProjectionRepository(store),new SourceGuard(repo,config),fence,chat,knowledge,identities,config,TimeProvider.System);
-        var challenge = await workspace.CreateAsync(owner,Key(),new("ソフトの相談","引き継ぎとチェックリストを標準化したい"),default);
+        var challenge = await workspace.CreateAsync(owner,Key(),question ?? new("ソフトの相談","引き継ぎとチェックリストを標準化したい"),default);
         var room = await workspace.ResolveRoomAsync(owner,challenge.RoomId!,default);
         return new(repo,store,fence,chat,workspace,owner,guest,challenge.RoomId!,challenge.Id,room.SessionId,config);
     }
@@ -124,6 +124,122 @@ public sealed class AnonymousWorkspaceTests
         var error = await Assert.ThrowsAsync<DomainException>(() => s.Workspace.InviteAsync(s.Owner,s.Room,Key(),room.SessionEtag,new(token),default)); Assert.Equal("SOURCE_REVOKED",error.Code);
         await Assert.ThrowsAsync<DomainException>(() => s.Workspace.InviteAsync(s.Owner,s.Room,Key(),room.SessionEtag,new(unit.EntityId),default));
     }
+
+    private static readonly AnonymousWorkspaceCreate BlazorQuestion =
+        new("Blazorの使い方について", "新しい案件でBlazorを使うことになりました。どこから始めて良いか教えて下さい");
+
+    private static async Task<AnonymousWorkspaceCandidate[]> Candidates(Setup s) =>
+        (await s.Workspace.ConsumeAsync(s.Owner, ct => s.Workspace.CandidatesUnderFenceAsync(s.Owner, s.Challenge, ct), default)).Items;
+
+    // Each project has a duty and a separate technology cell. The latter is
+    // deliberately absent from the person's searchable experience terms.
+    private static async Task AddProject(Setup s, int row, string technology, string duty = "画面の配色を設計した。",
+        string basis = "knowledge", string kind = "technology_list", bool invalidQuote = false,
+        string? learning = null, string learningBasis = "knowledge")
+    {
+        var p = RecordPartition.Catalog(s.Owner.TenantId);
+        var guest = s.Guest.PersonId;
+        var projection = (await s.Store.ReadAsync(p, guest + "-projection-1", default))!.Value;
+        var source = (await s.Repo.ReadAsync(p, guest + "-source", default))!.Value;
+        JsonObject Cell(string address, string text)
+        {
+            var cell = source.Copy();
+            cell["id"] = "evidence-" + address;
+            cell["text"] = text;
+            cell["textHash"] = OfficeExtractor.Hash(System.Text.Encoding.UTF8.GetBytes(text));
+            cell["location"] = new JsonObject { ["type"] = "cell", ["label"] = address };
+            cell["sourceCell"] = JsonSerializer.SerializeToNode(new CellSource("架空", address, null, "visible",
+                false, false, "s", text, text, null, false, "available"), Json);
+            return cell;
+        }
+        var work = Cell("F" + row, learning is null ? duty : duty + "\n" + learning);
+        var tech = Cell("I" + row, invalidQuote ? "原本には別の技術を記載" : technology);
+        var cells = new[] { work, tech };
+        List<SpecificSkill> claims = [
+            new(duty, null, work.Text("id"), duty) { Basis = "experience", ContentKind = "skill_statement" },
+            new(technology, null, tech.Text("id"), technology) { Basis = basis, ContentKind = kind }
+        ];
+        if (learning is not null)
+            claims.Add(new(learning, null, work.Text("id"), learning) { Basis = learningBasis, ContentKind = "skill_statement" });
+        var skills = SpecificSkillRules.RequireContext(new(SpecificSkillRules.Version, "extracted", claims.ToArray()));
+        projection["id"] = "projection-project-" + row;
+        projection["unitId"] = "experience-" + row;
+        projection["summary"] = work.Text("text") + "\n" + technology;
+        projection["normalizedTerms"] = RecordJson.Array([SpecificSkillRules.Normalize(duty)]);
+        projection["specificSkills"] = JsonSerializer.SerializeToNode(skills, Json);
+        projection["sourceRefs"] = JsonSerializer.SerializeToNode(cells.Select(c =>
+            new SourceRef(c.Text("id"), "架空の職歴表", c["location"]!["label"]!.GetValue<string>(), c.Text("text"))), Json);
+        projection["evidenceRefs"] = JsonSerializer.SerializeToNode(cells.Select(c =>
+            new EvidenceReference(c.Text("id"), c.Text("documentVersionId"), 1)), Json);
+        await s.Store.CommitAsync(p, [RecordWrite.Create(work), RecordWrite.Create(tech), RecordWrite.Create(projection)], default);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Japanese_question_finds_one_anonymous_collaborator_across_projects_and_invites_once(bool ladder)
+    {
+        var s = await Create(question: ladder
+            ? new("ラダーの書き方について", "KEYENCEのラダーの勘所を知りたい")
+            : BlazorQuestion);
+        Assert.Empty(await Candidates(s));
+        if (ladder)
+            await AddProject(s, 1, "ラダー", "スキャンタイム（ラダーの実行時間）を考慮して設計した。");
+        else
+        {
+            await AddProject(s, 1, "Blazor WebAssembly");
+            await AddProject(s, 2, "Mud Blazor");
+        }
+        var candidate = Assert.Single(await Candidates(s));
+        PrivateIdentifiersAbsent(s, candidate);
+        Assert.Contains("technologyList", candidate.MatchingRoutes);
+        Assert.Equal(ladder, candidate.MatchingRoutes.Contains("specificSkills"));
+        var room = await s.Workspace.ResolveRoomAsync(s.Owner, s.Room, default);
+        var invitation = await s.Workspace.InviteAsync(s.Owner, s.Room, Key(), room.SessionEtag, new(candidate.Token), default);
+        Assert.Equal("requested", invitation.Status);
+        var received = await s.Workspace.ConsumeAsync(s.Guest, ct => s.Workspace.InvitationsUnderFenceAsync(s.Guest, 100, null, ct), default);
+        Assert.Equal(invitation.Id, Assert.Single(received.Items).Id);
+        Assert.Empty(await Candidates(s));
+    }
+
+    [Theory]
+    [InlineData("knowledge", "skill_statement", false)]
+    [InlineData("qualification", "skill_statement", false)]
+    [InlineData("not_experience", "technology_list", false)]
+    [InlineData("knowledge", "technology_list", true)]
+    public async Task Candidate_requires_a_grounded_technology_listing(string basis, string kind, bool invalidQuote)
+    {
+        var s = await Create(question: BlazorQuestion);
+        await AddProject(s, 1, "Blazor WebAssembly", basis: basis, kind: kind, invalidQuote: invalidQuote);
+        Assert.Empty(await Candidates(s));
+    }
+
+    [Theory]
+    [InlineData("unavailable")]
+    [InlineData("disabled")]
+    [InlineData("revoked_evidence")]
+    public async Task Technology_candidate_rechecks_source_and_authority_before_invitation(string change)
+    {
+        var s = await Create(true, BlazorQuestion);
+        await AddProject(s, 1, "Blazor WebAssembly");
+        var candidate = Assert.Single(await Candidates(s));
+        Assert.Contains("technologyList", candidate.MatchingRoutes);
+        var room = await s.Workspace.ResolveRoomAsync(s.Owner, s.Room, default);
+        if (change == "disabled") s.Config["Auth:Bindings:1:Enabled"] = "false";
+        else
+        {
+            var p = RecordPartition.Catalog(s.Owner.TenantId);
+            var id = change == "unavailable" ? s.Guest.PersonId : "evidence-I1";
+            var current = (await s.Repo.ReadAsync(p, id, default))!;
+            if (change == "unavailable") current.Value["available"] = false;
+            else current.Value["validationState"] = "revoked";
+            await s.Repo.CommitAsync(p, [RecordWrite.Replace(current.Value, current.ETag)], default);
+        }
+        var error = await Assert.ThrowsAsync<DomainException>(() =>
+            s.Workspace.InviteAsync(s.Owner, s.Room, Key(), room.SessionEtag, new(candidate.Token), default));
+        Assert.Equal("SOURCE_REVOKED", error.Code);
+        Assert.Empty(await Candidates(s));
+    }
     [Fact] public async Task Knowledge_tokens_translate_only_in_own_room_edit_invalidates_consents_and_publication_withdrawal_removes_case()
     {
         var s = await Create(); await Join(s); var room = await s.Workspace.ResolveRoomAsync(s.Owner,s.Room,default);
@@ -164,6 +280,8 @@ public sealed class AnonymousWorkspaceTests
     private sealed class CountedBrowse(IProjectionRepository inner) : IProjectionRepository
     {
         public int Pages { get; private set; }
+        public IAsyncEnumerable<SearchUnit[]> BrowseInvitationPagesAsync(SearchAccess a,CancellationToken ct) =>
+            inner.BrowseInvitationPagesAsync(a,ct);
         public Task<SearchUnit[]> FindAsync(SearchRequest r,SearchAccess a,CancellationToken ct) => inner.FindAsync(r,a,ct);
         public Task SaveAsync(JsonObject p,CancellationToken ct) => inner.SaveAsync(p,ct);
         public async IAsyncEnumerable<SearchUnit[]> BrowseKnowledgePagesAsync(SearchRequest r,SearchAccess a,[System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken ct)

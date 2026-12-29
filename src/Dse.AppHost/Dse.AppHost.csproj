@@ -8,6 +8,7 @@
   <ItemGroup>
     <!-- Pin the patched transitive dependency used by Aspire's local dashboard. -->
     <PackageReference Include="MessagePack" Version="2.5.307" />
+    <PackageReference Include="YamlDotNet" Version="18.1.2" />
     <ProjectReference Include="../Dse.Api/Dse.Api.csproj" />
     <ProjectReference Include="../Dse.Worker/Dse.Worker.csproj" />
   </ItemGroup>

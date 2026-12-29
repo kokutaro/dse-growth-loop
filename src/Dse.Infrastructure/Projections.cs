@@ -12,19 +12,25 @@ namespace Dse.Infrastructure;
 public interface IProjectionRepository
 {
     Task<SearchUnit[]> FindAsync(SearchRequest request, SearchAccess access, CancellationToken ct);
+    // Semantic invitation search must not depend on lexical recall or a top-N shortlist.
+    IAsyncEnumerable<SearchUnit[]> BrowseInvitationPagesAsync(SearchAccess access, CancellationToken ct);
     // Read public knowledge lazily; the consumer caps results after current source/consent rechecks.
     IAsyncEnumerable<SearchUnit[]> BrowseKnowledgePagesAsync(SearchRequest request, SearchAccess access, CancellationToken ct);
     Task SaveAsync(JsonObject projection, CancellationToken ct);
 }
 public sealed class MemoryProjectionRepository(IRecordStore store) : IProjectionRepository
 {
-    public async IAsyncEnumerable<SearchUnit[]> BrowseKnowledgePagesAsync(SearchRequest request, SearchAccess access, [EnumeratorCancellation] CancellationToken ct)
+    public IAsyncEnumerable<SearchUnit[]> BrowseInvitationPagesAsync(SearchAccess access, CancellationToken ct) =>
+        BrowsePagesAsync("person", [], access, ct);
+    public IAsyncEnumerable<SearchUnit[]> BrowseKnowledgePagesAsync(SearchRequest request, SearchAccess access, CancellationToken ct) =>
+        BrowsePagesAsync("knowledge", request.Terms, access, ct);
+    private async IAsyncEnumerable<SearchUnit[]> BrowsePagesAsync(string entityType, string[] filters, SearchAccess access, [EnumeratorCancellation] CancellationToken ct)
     {
-        var terms = request.Terms.Select(Retriever.Normalize).ToHashSet(StringComparer.Ordinal);
+        var terms = filters.Select(Retriever.Normalize).ToHashSet(StringComparer.Ordinal);
         string? token = null;
         do
         {
-            var page = await store.QueryAsync(RecordPartition.Catalog(access.TenantId), "searchUnit", "entityType", "knowledge", 100, token, ct);
+            var page = await store.QueryAsync(RecordPartition.Catalog(access.TenantId), "searchUnit", "entityType", entityType, 100, token, ct);
             yield return page.Items.Select(x => x.Value.Deserialize<SearchUnit>(ProjectionRules.Json)!)
                 .Where(u => terms.Count == 0 || u.NormalizedTerms.Any(terms.Contains)).ToArray();
             token = page.ContinuationToken;
@@ -47,6 +53,8 @@ public sealed class MemoryProjectionRepository(IRecordStore store) : IProjection
 }
 public sealed class CosmosProjectionRepository(CosmosClient client, IConfiguration config, IRecordStore store, ILogger<CosmosProjectionRepository> logger) : IProjectionRepository
 {
+    public IAsyncEnumerable<SearchUnit[]> BrowseInvitationPagesAsync(SearchAccess access, CancellationToken ct) =>
+        ReadPagesAsync(CosmosCatalog.BuildInvitationBrowseQuery(access), access, ct);
     public Task<SearchUnit[]> FindAsync(SearchRequest request, SearchAccess access, CancellationToken ct) => ReadAsync(CosmosCatalog.BuildQuery(request, access), access, ct);
     public IAsyncEnumerable<SearchUnit[]> BrowseKnowledgePagesAsync(SearchRequest request, SearchAccess access, CancellationToken ct) =>
         ReadPagesAsync(CosmosCatalog.BuildKnowledgeBrowseQuery(access, request.Terms), access, ct);
@@ -63,29 +71,35 @@ public sealed class CosmosProjectionRepository(CosmosClient client, IConfigurati
     private async IAsyncEnumerable<SearchUnit[]> ReadPagesAsync(QueryDefinition query, SearchAccess access, [EnumeratorCancellation] CancellationToken ct)
     {
         var container = client.GetContainer(config["Cosmos:Database"] ?? "dse-growth-loop", "catalog");
-        using var iterator = container.GetItemQueryIterator<SearchUnit>(query,
+        using var iterator = container.GetItemQueryIterator<JsonObject>(query,
             requestOptions: new QueryRequestOptions { PartitionKey = new PartitionKey(access.TenantId), MaxItemCount = 100 });
         double ru = 0;
         while (iterator.HasMoreResults)
         {
-            SearchUnit[] values;
+            FeedResponse<JsonObject> page;
             using (var operation = OperationMeasurements.Start(MeasurementKind.ProjectionPage, cosmosSdk: true))
             {
                 try
                 {
                     var start = Stopwatch.GetTimestamp();
-                    var page = await iterator.ReadNextAsync(ct);
+                    page = await iterator.ReadNextAsync(ct);
                     operation.ObserveResponse(page.RequestCharge, 200);
                     ru += page.RequestCharge;
                     SearchBudget.Charge(page.RequestCharge, "projection_page");
                     logger.LogInformation("Cosmos search RequestCharge={RequestCharge} CorrelationId={CorrelationId} DurationMs={DurationMs}",
                         page.RequestCharge, Activity.Current?.TraceId.ToString() ?? "background", Stopwatch.GetElapsedTime(start).TotalMilliseconds);
                     ProjectionRules.CheckBudget(0, ru);
-                    values = page.ToArray();
                 }
                 catch (Exception ex) { operation.Fail(ex); throw; }
             }
-            yield return values;
+            // This query bypasses IRecordStore.QueryAsync. Check the publication
+            // before materializing a versioned search unit from a staged page.
+            var visibility = new CosmosRecordStore.Visibility(store, RecordPartition.Catalog(access.TenantId));
+            var values = new List<SearchUnit>();
+            foreach (var row in page)
+                if (await visibility.PublishedAsync(row, ct))
+                    values.Add(row.Deserialize<SearchUnit>(ProjectionRules.Json)!);
+            yield return values.ToArray();
         }
     }
     public Task SaveAsync(JsonObject projection, CancellationToken ct) => ProjectionRules.SaveAsync(store, projection, ct);
@@ -113,6 +127,12 @@ public sealed record ValidatedSource(SearchUnit Unit, SourceSnapshot[] Snapshots
 public sealed class SourceGuard(IPrimaryRepository repository, IConfiguration? configuration = null)
 {
     internal SourceGuard WithReadRepository(IPrimaryRepository reads)=>new(reads,configuration);
+    internal SourceGuard ForReadPhase() => ForReadPhase(out _);
+    internal SourceGuard ForReadPhase(out IPrimaryRepository reads)
+    {
+        reads = new PhaseReads(repository);
+        return WithReadRepository(reads);
+    }
     public async Task<SearchUnit[]> FilterAsync(ActorAccess actor, IEnumerable<SearchUnit> units, CancellationToken ct)
     {
         List<SearchUnit> result = [];
@@ -155,7 +175,7 @@ public sealed class SourceGuard(IPrimaryRepository repository, IConfiguration? c
             configuration, actor.TenantId, authority, false, ct) is not null ? authority : null;
     }
 
-    private async Task<ValidatedSource?> ValidateAsync(ActorAccess actor, SearchUnit unit, CancellationToken ct)
+    internal async Task<ValidatedSource?> ValidateAsync(ActorAccess actor, SearchUnit unit, CancellationToken ct)
     {
         if (unit.TenantId != actor.TenantId || unit.Status != "active" || !unit.Available ||
             unit.TaxonomyVersion != Retriever.TaxonomyVersion || unit.ProjectionState != "ready" || unit.SourceVersion is null ||

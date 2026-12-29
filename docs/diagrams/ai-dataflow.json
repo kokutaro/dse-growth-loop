@@ -1,0 +1,52 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "職歴・相談・事例が届くまで",
+    "quality_profile": "showcase",
+    "viewBox": [860, 495],
+    "views": [
+      { "id": "profile", "label": "本人の職歴", "focus": ["office", "extract", "experience", "owner"], "note": "原本を保存し、本文と出典を取り出してから AI に渡す。本人は抽出結果から原文に戻れる。" },
+      { "id": "invite", "label": "匿名の候補", "focus": ["question", "tokens", "experience", "match", "requester"], "note": "AI 検索では許可された案件と相談の意味を照合し、アプリが役割と期間で順位を調整する。登録語検索は外部送信なし。" },
+      { "id": "publish", "label": "事例の公開", "focus": ["room", "draft", "knowledge", "reader"], "note": "会話と結果から作る下書きは参加者が確認する。公開範囲と現在の権限を閲覧時にも確認する。" }
+    ],
+    "legend": { "entries": { "default": { "label": "アプリ内" }, "emphasis": { "label": "AI への入力" }, "security": { "label": "権限・同意" }, "database": { "label": "保存先" } } }
+  },
+  "stages": [
+    { "label": "入力と操作" },
+    { "label": "データの変換" },
+    { "label": "保存・照合" },
+    { "label": "閲覧者と画面" }
+  ],
+  "nodes": [
+    { "id": "office", "type": "frontend", "label": "本人の職歴表", "sublabel": "Excel・Word", "stage": 0, "row": 0 },
+    { "id": "extract", "type": "external", "brand": "openai", "label": "gpt-6-luna", "sublabel": "構造化・分類・技能抽出", "stage": 1, "row": 0 },
+    { "id": "experience", "type": "database", "label": "経験と検索単位", "sublabel": "原文・技能・出典", "stage": 2, "row": 0 },
+    { "id": "owner", "type": "frontend", "label": "本人", "sublabel": "マイページで確認・訂正", "stage": 3, "row": 0 },
+    { "id": "question", "type": "frontend", "label": "相談者の質問", "sublabel": "タイトル・本文", "stage": 0, "row": 1 },
+    { "id": "tokens", "type": "backend", "label": "対象案件の選別", "sublabel": "検索範囲・参加状況", "stage": 1, "row": 1 },
+    { "id": "match", "type": "external", "brand": "openai", "label": "gpt-6-luna", "sublabel": "実務・技術の意味を照合", "stage": 2, "row": 1 },
+    { "id": "requester", "type": "frontend", "label": "相談者", "sublabel": "匿名候補と一致理由を確認", "stage": 3, "row": 1 },
+    { "id": "room", "type": "frontend", "label": "参加者の会話", "sublabel": "発言・解決結果", "stage": 0, "row": 2 },
+    { "id": "draft", "type": "external", "brand": "openai", "label": "gpt-6-luna", "sublabel": "根拠付きの事例案", "stage": 1, "row": 2 },
+    { "id": "knowledge", "type": "database", "label": "公開事例", "sublabel": "公開版と検索用データ", "stage": 2, "row": 2 },
+    { "id": "reader", "type": "frontend", "label": "公開範囲の社員", "sublabel": "参考事例で検索・閲覧", "stage": 3, "row": 2 }
+  ],
+  "flows": [
+    { "from": "office", "to": "extract", "label": "本文・出典", "variant": "emphasis" },
+    { "from": "extract", "to": "experience", "label": "原文と照合" },
+    { "from": "experience", "to": "owner", "label": "本人限定", "variant": "security" },
+    { "from": "experience", "to": "match", "label": "許可分のみ", "variant": "emphasis", "labelDy": 24 },
+    { "from": "question", "to": "tokens", "label": "AI 検索" },
+    { "from": "tokens", "to": "match", "label": "相談・抜粋", "variant": "emphasis" },
+    { "from": "match", "to": "requester", "label": "順位・権限確認", "variant": "security" },
+    { "from": "room", "to": "draft", "label": "下書き生成", "variant": "emphasis" },
+    { "from": "draft", "to": "knowledge", "label": "同意・承認", "variant": "security" },
+    { "from": "knowledge", "to": "reader", "label": "公開部分", "variant": "security" }
+  ],
+  "cards": [
+    { "dot": "cyan", "title": "職歴の取込", "items": ["登録済み Excel 第12版の根拠は353件。", "構造化7回、分類14回、技能抽出14回。"] },
+    { "dot": "emerald", "title": "匿名候補の確認", "items": ["役割と期間を加味。登録語検索は外部送信なし。", "要素技術だけの一致は「実務経験は未確認」。"] },
+    { "dot": "violet", "title": "事例の再利用", "items": ["公開時の分類にも gpt-6-luna を使用。", "事業分析への利用は公開とは別に同意を確認。"] }
+  ]
+}

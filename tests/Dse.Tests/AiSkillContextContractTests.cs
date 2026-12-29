@@ -31,7 +31,7 @@ public partial class AiTests
                 if(hasContext)item["contentKind"]=raw=="通信処理の開発担当"?"context":"technology_list";
                 return (JsonNode)item;
             }).ToArray());
-            return Response(Foundry(new JsonObject{["state"]="extracted",["items"]=items}.ToJsonString()));
+            return Response(OpenAiReply(new JsonObject{["state"]="extracted",["items"]=items}.ToJsonString()));
         });
         using var service=Service(Config(),store,handler);
         var response=await service.ExtractSkillsAsync(Context() with{PromptVersion=workbook?WorkbookRules.CellSkillPrompt:SpecificSkillRules.ContextPrompt,Evidence=unit.EvidenceRefs},source,default);

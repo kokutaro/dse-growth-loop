@@ -52,7 +52,7 @@ public partial class AiTests
                 if (!workbook) item["quote"] = source;
                 items.Add(item);
             }
-            return Response(Foundry(new JsonObject { ["state"] = "extracted", ["items"] = items }.ToJsonString()));
+            return Response(OpenAiReply(new JsonObject { ["state"] = "extracted", ["items"] = items }.ToJsonString()));
         });
 
         using var ai = Service(Config(), store, handler);
@@ -126,7 +126,7 @@ public partial class AiTests
                 if (!workbook) item["quote"] = source;
                 items.Add(item);
             }
-            return Response(Foundry(new JsonObject { ["state"] = "extracted", ["items"] = items }.ToJsonString()));
+            return Response(OpenAiReply(new JsonObject { ["state"] = "extracted", ["items"] = items }.ToJsonString()));
         });
         using var ai = Service(Config(), store, handler);
         var result = await ai.ExtractSkillsAsync(Context() with
@@ -177,7 +177,7 @@ public partial class AiTests
             Assert.Contains("Do not repeat the whole list as raw",system);
             var input=JsonNode.Parse(body["messages"]![1]!["content"]!.GetValue<string>())!;Assert.Equal(source,(workbook?input["cells"]!["c0"]!["text"]:input["evidence"]![0]!["text"])!.GetValue<string>());
             var item=new JsonObject{["raw"]=raw,["normalizationCandidate"]="電文の重複保存防止",["evidenceId"]=workbook?"c0":reference.Id,["basis"]="experience"};if(!workbook)item["quote"]=source;
-            return Response(Foundry(new JsonObject{["state"]="extracted",["items"]=new JsonArray(item)}.ToJsonString()));
+            return Response(OpenAiReply(new JsonObject{["state"]="extracted",["items"]=new JsonArray(item)}.ToJsonString()));
         });
         using var ai=Service(Config(),store,handler);var result=await ai.ExtractSkillsAsync(Context() with{Evidence=[reference],PromptVersion=workbook?WorkbookRules.CellSkillPrompt:SpecificSkillRules.ContextPrompt},source,default);
         Assert.Empty(result.Value!.Items!);var held=Assert.Single(result.Value.RejectedItems!);Assert.Equal("skill_context_unverified",held.Reason);var actual=held.Item;Assert.Equal(raw,actual.Raw);Assert.Equal(source,actual.Quote);Assert.Equal(1,handler.Calls);

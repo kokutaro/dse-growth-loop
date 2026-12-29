@@ -1,5 +1,3 @@
-using System.Text.Encodings.Web;
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using Dse.Domain;
 
@@ -10,8 +8,7 @@ namespace Dse.Infrastructure;
 public static class SkillSemanticBudget
 {
     public const string Version = "skill-semantic-input-v2";
-    private static readonly JsonSerializerOptions WireJson = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
-    public static string Serialize(JsonObject body) => body.ToJsonString(WireJson);
+    public static string Serialize(JsonObject body) => AiCodecs.SerializeRequest(body);
     public static JsonObject Prepare(JsonObject input, EvidenceReference[] references)
     {
         var result = input.DeepClone().AsObject();

@@ -1,0 +1,249 @@
+{
+ "date": "2026-12-29",
+ "timezone": "Asia/Tokyo",
+ "environment": "original",
+ "model": "gpt-6-luna",
+ "rankingVersion": "invitation-ranking-v3",
+ "priorCancelledRequest": {
+  "resolution": "localMatchAbandoned",
+  "providerOutcome": "unknown",
+  "charge": "unknown",
+  "includedInResults": false
+ },
+ "tests": [
+  {
+   "case": "enclosure",
+   "field": "機械設計",
+   "title": "遮光カバーを閉じると筐体内に熱がこもる",
+   "summary": "検査機の板金筐体で、通気口を広げると外光が入り、ふさぐと照明基板が熱くなります。光を遮りながら風を通すカバーとダクトの形状をどう設計し、試作時にどこで温度を測るとよいでしょうか。",
+   "timeJst": "2026/12/29 20:54",
+   "elapsedSeconds": 31.5,
+   "projectCounts": [
+    11,
+    10,
+    9,
+    5
+   ],
+   "calls": 4,
+   "inputTokens": 14872,
+   "outputTokens": 3098,
+   "wordSearch": [
+    "M02",
+    "M01",
+    "既存"
+   ],
+   "rank": [
+    {
+     "order": 1,
+     "tag": "M02",
+     "match": {
+      "relevance": "direct",
+      "role": "contributor",
+      "periodBand": "twoYearsPlus",
+      "topic": "ダクト",
+      "activity": "design"
+     },
+     "projects": [
+      5,
+      7
+     ],
+     "months": 30,
+     "recalculated": 94
+    },
+    {
+     "order": 2,
+     "tag": "E01",
+     "match": {
+      "relevance": "related",
+      "role": "contributor",
+      "periodBand": "twoYearsPlus",
+      "topic": null
+     },
+     "projects": [
+      1,
+      7
+     ],
+     "months": 48,
+     "recalculated": 79
+    }
+   ]
+  },
+  {
+   "case": "current",
+   "field": "電子技術",
+   "title": "LEDの発光時間を短くすると明るさがばらつく",
+   "summary": "ストロボ照明を短いパルスで点灯すると、撮像ごとに光量が変わります。LEDの定電流駆動回路の立ち上がりが原因かを確認したいです。点灯電流とカメラの露光信号を同時に測り、回路側の対策をどう決めますか。",
+   "timeJst": "2026/12/29 20:55",
+   "elapsedSeconds": 48.1,
+   "projectCounts": [
+    11,
+    10,
+    9,
+    5
+   ],
+   "calls": 4,
+   "inputTokens": 14884,
+   "outputTokens": 5288,
+   "wordSearch": [
+    "E01",
+    "M02",
+    "E02"
+   ],
+   "rank": [
+    {
+     "order": 1,
+     "tag": "E01",
+     "match": {
+      "relevance": "direct",
+      "role": "lead",
+      "periodBand": "twoYearsPlus",
+      "topic": "LED",
+      "activity": "design"
+     },
+     "projects": [
+      6,
+      7
+     ],
+     "months": 57,
+     "recalculated": 100
+    },
+    {
+     "order": 2,
+     "tag": "E02",
+     "match": {
+      "relevance": "related",
+      "role": "contributor",
+      "periodBand": "twoYearsPlus",
+      "topic": null,
+      "activity": "implementation"
+     },
+     "projects": [
+      1,
+      4,
+      6,
+      7
+     ],
+     "months": 48,
+     "recalculated": 79
+    },
+    {
+     "order": 3,
+     "tag": "M01",
+     "match": {
+      "relevance": "related",
+      "role": "contributor",
+      "periodBand": "twoYearsPlus",
+      "topic": null
+     },
+     "projects": [
+      7
+     ],
+     "months": 24,
+     "recalculated": 79
+    }
+   ]
+  },
+  {
+   "case": "trigger",
+   "field": "電子技術",
+   "title": "FPGAの撮像トリガーでフレームが抜ける",
+   "summary": "搬送位置に合わせてFPGAからカメラにトリガーを出しています。速度を上げると、まれに画像が一枚抜けます。エンコーダー入力から露光信号までのロジックをSystemVerilogでどう検証し、連続撮像試験で欠落を検出すればよいでしょうか。",
+   "timeJst": "2026/12/29 20:56",
+   "elapsedSeconds": 38.9,
+   "projectCounts": [
+    11,
+    10,
+    9,
+    5
+   ],
+   "calls": 4,
+   "inputTokens": 14876,
+   "outputTokens": 4448,
+   "wordSearch": [
+    "E02",
+    "既存",
+    "M02",
+    "E01"
+   ],
+   "rank": [
+    {
+     "order": 1,
+     "tag": "E02",
+     "match": {
+      "relevance": "direct",
+      "role": "contributor",
+      "periodBand": "oneToTwoYears",
+      "topic": "FPGA",
+      "activity": "design"
+     },
+     "projects": [
+      5,
+      6
+     ],
+     "months": 21,
+     "recalculated": 90
+    },
+    {
+     "order": 2,
+     "tag": "M01",
+     "match": {
+      "relevance": "related",
+      "role": "contributor",
+      "periodBand": "twoYearsPlus",
+      "topic": null
+     },
+     "projects": [
+      6,
+      7
+     ],
+     "months": 48,
+     "recalculated": 79
+    },
+    {
+     "order": 3,
+     "tag": "既存",
+     "match": {
+      "relevance": "related",
+      "role": "contributor",
+      "periodBand": "sixToTwelveMonths",
+      "topic": null,
+      "activity": "design"
+     },
+     "projects": [],
+     "months": 9,
+     "recalculated": 71
+    },
+    {
+     "order": 4,
+     "tag": "E01",
+     "match": {
+      "relevance": "inferred",
+      "role": "contributor",
+      "periodBand": "twoYearsPlus",
+      "topic": null,
+      "confidence": "moderate",
+      "support": [
+       "projectWork"
+      ]
+     },
+     "projects": [
+      7
+     ],
+     "months": 24,
+     "recalculated": 70
+    }
+   ]
+  }
+ ],
+ "totals": {
+  "calls": 12,
+  "inputTokens": 44632,
+  "outputTokens": 12834,
+  "uniqueProviderRequests": 12,
+  "retries": 0,
+  "cachedResponses": 0,
+  "evidenceCuts": 0,
+  "invitationsSent": 0,
+  "pendingExecutions": 0
+ }
+}

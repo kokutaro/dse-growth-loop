@@ -30,6 +30,8 @@ public interface IConcreteSkillExtractor
 }
 public static class SpecificSkillRules
 {
+    public const int MaxCandidates = 40;
+    public const int MaxCandidateLength = 100;
     public const string Version = "specific-skills-v2";
     /// <summary>出力形式や既存検索の版を変えず、抽出指示とキャッシュを更新する。</summary>
     public const string ContextPrompt = "specific-skills-context-v7";
@@ -52,7 +54,7 @@ public static class SpecificSkillRules
 
     private static string? Failure(SpecificSkill s, IReadOnlyDictionary<string, string> evidence)
     {
-        if (s is null || string.IsNullOrWhiteSpace(s.Raw) || s.Raw.Length > 100 || s.NormalizationCandidate is { Length: > 100 } ||
+        if (s is null || string.IsNullOrWhiteSpace(s.Raw) || s.Raw.Length > MaxCandidateLength || s.NormalizationCandidate is { Length: > MaxCandidateLength } ||
             s.NormalizationCandidate is not null && string.IsNullOrWhiteSpace(s.NormalizationCandidate) ||
             (s.Basis is null ? s.Participation is null || !Participations.Contains(s.Participation) : !Bases.Contains(s.Basis)) ||
             string.IsNullOrWhiteSpace(s.EvidenceId) || string.IsNullOrWhiteSpace(s.Quote) || s.Quote.Length > 8000) return "invalid_candidate";
@@ -75,7 +77,7 @@ public static class SpecificSkillRules
         if (result.RejectedItems?.Any(r => r is null || r.Item is null) == true) throw new ArgumentException("Invalid quarantined candidate");
         var candidates = (result.Items ?? []).Concat((result.RejectedItems ?? []).Select(r => r.Item)).ToArray();
         if (result.Version is not (Version or LegacyVersion) || result.State is not ("extracted" or "unknown" or "not_evaluated") ||
-            (result.State == "extracted" ? result.Items is null : result.Items is not null || result.RejectedItems is { Length: > 0 }) || candidates.Length > 40 || candidates.Any(c => c is null))
+            (result.State == "extracted" ? result.Items is null : result.Items is not null || result.RejectedItems is { Length: > 0 }) || candidates.Length > MaxCandidates || candidates.Any(c => c is null))
             throw new ArgumentException("Invalid specific skill state");
         var accepted = new List<SpecificSkill>(); var rejected = new List<SkillRejection>(); var seen = new HashSet<(string, string, string, string)>();
         foreach (var item in candidates)

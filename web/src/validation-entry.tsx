@@ -198,7 +198,7 @@ function App() {
           DSE <span>Growth Loop</span>
         </a>
         <span className="mode">
-          {config?.mode === "Demo"
+          {config?.openAiLive ? "OpenAI API（有料）" : config?.mode === "Demo"
             ? "ローカル・ダミーデータ"
             : "ダミーデータ検証"}
         </span>
@@ -231,7 +231,9 @@ function App() {
             <form onSubmit={search}>
               <label htmlFor="query">自然文の課題</label>
               <textarea id="query" disabled={busy} value={query} maxLength={2000} onChange={e => { setQuery(e.target.value); setConditionsReady(false);setApprovedSkills(undefined); setCategoryIds(""); setSignalIds(""); setTerms(""); setSpecificSkills(""); setConversionStatus(""); setResult(undefined); }} placeholder="例：ソフトウェアの引き継ぎを改善したい" />
-              <small>ダミーの課題を入力してください。パスワード・キーなどのログイン情報は入力できません。</small>
+              <small>{config?.openAiLive
+                ? "AI 処理では入力と候補の根拠を OpenAI に送信します。ダミーデータのみ入力してください。"
+                : "ダミーの課題を入力してください。パスワード・キーなどのログイン情報は入力できません。"}</small>
               <button type="button" disabled={busy || !config || !query.trim()} onClick={() => { void convert(); }}>自然文から条件を生成</button>
               {conversionStatus && <p role="status">{conversionStatus}</p>}
               {approvedSkills&&<div><p>承認済み技能IDの条件：{approvedSkills.ids.join('、')} ／ 辞書版 {approvedSkills.version}</p><button type="button" disabled={busy} onClick={()=>{setApprovedSkills(undefined);setResult(undefined);}}>技能IDの条件を外す</button></div>}

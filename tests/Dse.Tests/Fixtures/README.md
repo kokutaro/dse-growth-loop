@@ -1,3 +1,3 @@
-# Jev公式応答fixture
+# OpenAI Chat Completions のダミー応答
 
-`jev-choice.json` と `jev-noul.json` は2026-09-28に確認した[公式APIリファレンス](https://docs.typesafe.ai/api)のChoice/Noul応答例。実サービスを呼び出した測定結果ではない。質問ID、全probabilities、choice、confidence、noul、usageのHTTP契約検証に使う。異常応答はテスト内でこのfixtureを変更して生成する。
+`openai-choice.json` と `openai-noul.json` は分類と二値判定のテスト用。質問・全選択肢の確率・信頼度・使用量を検証する。実測値ではない。

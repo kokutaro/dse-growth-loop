@@ -49,8 +49,11 @@ try
         {
             case "--specs": specsPath = Value(); break;
             case "--settings": settingsPath = Value(); matrix = true; break;
+            case "--write-openai-plan":
             case "--write-jev-plan": writeJevPlan = Value(); break;
+            case "--openai-plan":
             case "--jev-plan": jevPlanPath = Value(); break;
+            case "--openai-capture":
             case "--jev-capture": jevCapturePath = Value(); matrix = true; break;
             case "--matrix": matrix = true; break;
             case "--comparisons": comparisonPath = Value(); break;
@@ -70,14 +73,14 @@ try
     if (writeJevPlan is not null)
     {
         Runner.Validate(fixture, replay);
-        if (File.Exists(writeJevPlan)) throw new ArgumentException("既存JEV送信計画は上書きできません。");
+        if (File.Exists(writeJevPlan)) throw new ArgumentException("既存の分類計画は上書きできません。");
         var specRoot = specsPath ?? Path.Combine(data, "..", "docs", "specs");
         var plan = JevEvaluation.Plan(fixture, fixturePath, Path.Combine(specRoot, "taxonomy-v1.json"), Path.Combine(specRoot, "normalization-v1.json"));
         File.WriteAllText(writeJevPlan, JsonSerializer.Serialize(plan, Runner.Json) + "\n");
-        Console.WriteLine($"JEV計画を保存: {plan.Requests.Length}回、最大$1、モデル{plan.ModelVersion}。まだ送信していません。");
+        Console.WriteLine($"OpenAI計画を保存: {plan.Requests.Length}回、予約額 ${plan.Requests.Length * JevEvaluation.ReservationUsd}、モデル{plan.ModelVersion}。まだ送信していません。");
         return 0;
     }
-    if (jevCapturePath is null && jevPlanPath is not null) throw new ArgumentException("--jev-planには--jev-captureが必要です。");
+    if (jevCapturePath is null && jevPlanPath is not null) throw new ArgumentException("--openai-planには--openai-captureが必要です。");
     if (split == "final")
     {
         if (gatesPath is null) throw new ArgumentException("最終確認には --gates で固定済みゲートが必要です。");
@@ -93,10 +96,10 @@ try
         ExperimentInputs inputs;
         if (jevCapturePath is not null)
         {
-            if (jevPlanPath is null) throw new ArgumentException("--jev-captureには--jev-planが必要です。");
+            if (jevPlanPath is null) throw new ArgumentException("--openai-captureには--openai-planが必要です。");
             livePlan = Runner.Load<JevPlan>(jevPlanPath);
-            if (livePlan.DatasetSha256 != Runner.Hash(fixturePath)) throw new ArgumentException("JEV計画のdataset hash不一致。");
-            if (split == "final") Runner.Load<Gate>(gatesPath!).ValidateJev(jevPlanPath);
+            if (livePlan.DatasetSha256 != Runner.Hash(fixturePath)) throw new ArgumentException("分類計画のdataset hash不一致。");
+            if (split == "final") Runner.Load<Gate>(gatesPath!).ValidateClassification(jevPlanPath, livePlan.Version == JevEvaluation.OpenAiVersion);
             live = JevEvaluation.Apply(fixture, livePlan, Runner.Load<JevCapture>(jevCapturePath), Runner.Hash(jevPlanPath));
             fixture = live.Fixture; inputs = live.Inputs;
         }
@@ -124,10 +127,15 @@ try
             fixture.Version, fixture.Origin, fixture.HumanReviewStatus, QualityClaim = false, AiEnabled = live is not null,
             ClassificationOrigin = inputs.Origin, ModelVersion = livePlan?.ModelVersion,
             DocumentPromptVersion = livePlan?.DocumentPromptVersion, QueryPromptVersion = livePlan?.QueryPromptVersion,
-            JevPlanSha256 = jevPlanPath is null ? null : Runner.Hash(jevPlanPath),
-            JevCaptureSha256 = jevCapturePath is null ? null : Runner.Hash(jevCapturePath),
+            ClassificationPlanSha256 = jevPlanPath is null ? null : Runner.Hash(jevPlanPath),
+            ClassificationCaptureSha256 = jevCapturePath is null ? null : Runner.Hash(jevCapturePath),
             SelectedSettingsSha256 = settingsPath is null ? null : Runner.Hash(settingsPath),
-            RecordedJevUsage = live is null ? null : new { Calls = live.AttemptCount == 0 ? livePlan!.Requests.Length : live.AttemptCount, live.InputTokens, live.OutputTokens, Retries = live.RetryCount, live.UncertainInputTokens,
+            RecordedOpenAiUsage = live is null || livePlan?.Version != JevEvaluation.OpenAiVersion ? null : new {
+                Calls = live.AttemptCount == 0 ? livePlan.Requests.Length : live.AttemptCount, live.InputTokens, live.OutputTokens, Retries = live.RetryCount, live.UncertainInputTokens,
+                EstimatedCostUsd = (live.InputTokens * JevEvaluation.InputPrice + live.OutputTokens * JevEvaluation.OutputPrice) / 1_000_000m,
+                ConservativeCostUsd = ((live.InputTokens + live.UncertainInputTokens) * JevEvaluation.InputPrice +
+                    (live.OutputTokens + (long)live.RetryCount * JevEvaluation.OutputLimit) * JevEvaluation.OutputPrice) / 1_000_000m },
+            RecordedJevUsage = live is null || livePlan?.Version != JevEvaluation.Version ? null : new { Calls = live.AttemptCount == 0 ? livePlan!.Requests.Length : live.AttemptCount, live.InputTokens, live.OutputTokens, Retries = live.RetryCount, live.UncertainInputTokens,
                 EstimatedCostUsd = live.InputTokens * .042m / 1000000m, ConservativeCostUsd = (live.InputTokens + live.UncertainInputTokens) * .042m / 1000000m, PricingCheckedAt = "2026-10-03", FxDate = (string?)null },
             EvaluatorSha256 = Runner.Hash(typeof(Runner).Assembly.Location),
             RuleVersion = PrimaryExperiments.Version, TaxonomyVersion = Retriever.TaxonomyVersion,

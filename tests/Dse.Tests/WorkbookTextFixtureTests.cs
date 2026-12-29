@@ -102,7 +102,7 @@ public sealed class WorkbookTextFixtureTests
         Assert.Contains(spans, r => r.Value.Text("text") == "自己PR専用文");
         Assert.Contains(spans, r => r.Value.Text("text") == "説明タブ専用スキル");
         Assert.Contains(spans, r => r.Value.Text("text").Contains("希望専用技能"));
-        Assert.True(spans.Count > 100); // capture is complete; AI will hold this with an explicit capacity reason
+        Assert.True(spans.Count > 100); // The complete capture exceeds one AI request.
         var root=new DirectoryInfo(AppContext.BaseDirectory);while(root is not null&&!File.Exists(Path.Combine(root.FullName,"DseGrowthLoop.slnx")))root=root.Parent;
         var output=Path.Combine(root!.FullName,"tests/Dse.Tests/TestResults");Directory.CreateDirectory(output);
         await File.WriteAllTextAsync(Path.Combine(output,"workbook-capture-contract.json"),JsonSerializer.Serialize(new[]{new {schema="Document",value=doc}}.Cast<object>().Concat(spans.Select(r=>(object)new {schema="EvidenceSpan",value=r.Value}))));

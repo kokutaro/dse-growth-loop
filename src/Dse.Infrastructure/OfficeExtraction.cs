@@ -97,7 +97,17 @@ public sealed class OfficeExtractor(IngestionOptions options)
                 throw new DomainException(400, "UNSUPPORTED_DOCUMENT");
             var main = expected == WordMime ? "word/document.xml" : "xl/workbook.xml";
             var mainType = expected == WordMime ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
-            if (!types.Descendants().Any(x => (string?)x.Attribute("PartName") == "/" + main && (string?)x.Attribute("ContentType") == mainType))
+            // An OPC writer may use Default for the main XML part and override the
+            // other XML parts. A per-part declaration always takes precedence.
+            var ns = types.Root.Name.Namespace;
+            var overrides = types.Root.Elements(ns + "Override")
+                .Where(x => string.Equals((string?)x.Attribute("PartName"), "/" + main, StringComparison.OrdinalIgnoreCase))
+                .Take(2).ToArray();
+            var defaults = types.Root.Elements(ns + "Default")
+                .Where(x => string.Equals((string?)x.Attribute("Extension"), "xml", StringComparison.OrdinalIgnoreCase))
+                .Take(2).ToArray();
+            if (overrides.Length > 1 || defaults.Length > 1 ||
+                (string?)(overrides.FirstOrDefault() ?? defaults.FirstOrDefault())?.Attribute("ContentType") != mainType)
                 throw new DomainException(400, "INVALID_PACKAGE");
             foreach (var name in parts.Keys.Where(x => x.EndsWith(".rels", StringComparison.Ordinal)))
             {

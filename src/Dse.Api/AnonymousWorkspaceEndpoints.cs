@@ -2,16 +2,45 @@ using System.Text.Json.Nodes;
 using Dse.Domain;
 using Dse.Infrastructure;
 
+// GETs may resolve aliases under a durable fence. Keep authorization, mappings
+// and serialization in that scope even when the phone navigates away.
+internal static class WorkspaceResponse
+{
+    internal static async Task<bool> WriteAsync(HttpContext context, IResult result, CancellationToken work, bool read)
+    {
+        if (read && context.RequestAborted.IsCancellationRequested) return false;
+        try { await result.ExecuteAsync(context); }
+        catch (OperationCanceledException) when (read && context.RequestAborted.IsCancellationRequested && !work.IsCancellationRequested)
+        {
+            // Only a cancelled HTTP write is safe here. Data failures and
+            // an expired work deadline retain the fence for investigation.
+            return false;
+        }
+        return true;
+    }
+}
+
 // Build AND serialize inside the current tenant fence and, for private room data, its lock.
 public sealed class AnonymousWorkspaceResult(AnonymousWorkspaceService service,ActorAccess actor,string? roomId,
     Func<AnonymousWorkspaceRoomResolution?,CancellationToken,Task<IResult>> build) : IResult
 {
-    public Task ExecuteAsync(HttpContext context)
+    public async Task ExecuteAsync(HttpContext context)
     {
-        async Task<bool> Send(AnonymousWorkspaceRoomResolution? room,CancellationToken ct)
-        { context.Response.Headers.CacheControl = "no-store"; await (await build(room,ct)).ExecuteAsync(context); return true; }
-        return roomId is null ? service.ConsumeAsync(actor,ct => Send(null,ct),context.RequestAborted)
-            : service.ConsumeRoomAsync(actor,roomId,(room,ct) => Send(room,ct),context.RequestAborted);
+        var client = context.RequestAborted;
+        client.ThrowIfCancellationRequested();
+        using var completion = HttpMethods.IsGet(context.Request.Method)
+            ? new CancellationTokenSource(TimeSpan.FromMinutes(1)) : null;
+        var work = completion?.Token ?? client;
+        async Task<bool> Send(AnonymousWorkspaceRoomResolution? room, CancellationToken ct)
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var result = await build(room, ct);
+            return await WorkspaceResponse.WriteAsync(context, result, ct, completion is not null);
+        }
+        if (roomId is null)
+            await service.ConsumeAsync(actor, ct => Send(null, ct), work);
+        else
+            await service.ConsumeRoomAsync(actor, roomId, Send, work);
     }
 }
 public static class AnonymousWorkspaceEndpoints
@@ -54,6 +83,14 @@ public static class AnonymousWorkspaceEndpoints
             return Results.Ok(page with { ContinuationToken = tokens.Encode(actor,filter,page.ContinuationToken) });
         }));
         routes.MapGet("/challenges/{id}/candidates",(string id,HttpContext c,AnonymousWorkspaceService s) => Read(c,s,null,async (_,ct) => Results.Ok(await s.CandidatesUnderFenceAsync(RecordEndpoints.Actor(c),id,ct))));
+        routes.MapPost("/challenges/{id}/candidate-search", async (string id, AnonymousCandidateSearch input,
+            HttpContext c, AnonymousWorkspaceService s, AiService ai, CancellationToken ct) =>
+        {
+            if (!input.UseOpenAi) throw new DomainException(400, "INVALID_INPUT");
+            c.Response.Headers.CacheControl = "no-store";
+            await s.SearchAndConsumeCandidatesAsync(RecordEndpoints.Actor(c), id, ai,
+                (page, _) => Results.Ok(page).ExecuteAsync(c), ct);
+        });
         routes.MapPost("/rooms/{id}/invitations",async (string id,AnonymousWorkspaceInvite input,HttpContext c,AnonymousWorkspaceService s,CancellationToken ct) =>
         { var saved = await s.InviteAsync(RecordEndpoints.Actor(c),id,Key(c),Match(c),input,ct); return Read(c,s,null,async (_,token) => { var value = await s.InvitationUnderFenceAsync(RecordEndpoints.Actor(c),saved.Id,token); c.Response.Headers.ETag = value.Etag; return Results.Json(value,statusCode:201); }); });
         routes.MapPatch("/invitations/{id}",async (string id,AnonymousWorkspaceDecision input,HttpContext c,AnonymousWorkspaceService s,CancellationToken ct) =>

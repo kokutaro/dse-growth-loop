@@ -78,7 +78,7 @@ public static class WorkbookDates
     private static bool IsOngoing(string text) => text.Trim() is "継続中" or "参画中" or "進行中" or "現在" or "現在も継続中";
     private static bool IsUnknown(string text) => text.Trim() is "不明" or "未入力" or "未記入" or "記載なし" or "-" or "－" or "—";
 
-    private static (int Column, int Row)? Point(string address)
+    internal static (int Column, int Row)? Point(string address)
     {
         var match = Address.Match(address);
         if (!match.Success || !int.TryParse(match.Groups[2].Value, CultureInfo.InvariantCulture, out var row)) return null;
@@ -114,6 +114,26 @@ public static class WorkbookDates
             }
         }
     }
+
+    // The split response encodes start/end roles but has no precision field.
+    // Only fill this omission when both selected roles exactly match a unique
+    // labelled pair. All other cases keep the usual review path in Resolve.
+    internal static string? LabelledPrecision(WorkbookSection section, IEnumerable<(string Id, string Text, CellSource Cell)> cells)
+    {
+        if (section.StartEvidenceId is null || section.EndEvidenceId is null ||
+            section.StartEvidenceId == section.EndEvidenceId || section.EndState != "dated") return null;
+        var rows = cells.Select(c => new Source(c.Id, c.Text, c.Cell)).ToArray();
+        var labelled = Labelled(rows).ToLookup(x => x.Role, x => x.Value);
+        if (labelled["start"].ToArray() is not [var start] || labelled["end"].ToArray() is not [var end] ||
+            start.Id != section.StartEvidenceId || end.Id != section.EndEvidenceId ||
+            start.Date.Value is null || end.Date.Value is null || start.Date.Precision != end.Date.Precision ||
+            string.CompareOrdinal(start.Date.Value, end.Date.Value) > 0) return null;
+        return start.Date.Precision;
+    }
+
+    internal static int InclusiveMonths(string start, string end) =>
+        (int.Parse(end[..4], CultureInfo.InvariantCulture) - int.Parse(start[..4], CultureInfo.InvariantCulture)) * 12 +
+        int.Parse(end[5..7], CultureInfo.InvariantCulture) - int.Parse(start[5..7], CultureInfo.InvariantCulture) + 1;
 
     public static WorkbookPeriodResult Resolve(WorkbookSection section, IEnumerable<StoredRecord> cells)
     {
@@ -170,7 +190,7 @@ public static class WorkbookDates
         var precision = known[0].Precision;
         if (precision != section.Precision) warnings.Add("WORKBOOK_PRECISION_FROM_SOURCE");
         int? months = start.Value is null || end.Value is null ? null : precision == "month"
-            ? (int.Parse(end.Value[..4], CultureInfo.InvariantCulture) - int.Parse(start.Value[..4], CultureInfo.InvariantCulture)) * 12 + int.Parse(end.Value[5..7], CultureInfo.InvariantCulture) - int.Parse(start.Value[5..7], CultureInfo.InvariantCulture) + 1
+            ? InclusiveMonths(start.Value, end.Value)
             : ProfileExtraction.Period(start.Value + "〜" + end.Value).Months;
         var period = new ExperiencePeriod(start.Value, end.Value, precision, months); period.Validate();
         return new(period, endState, warnings.ToArray());

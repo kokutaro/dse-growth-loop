@@ -96,7 +96,7 @@ public sealed class NaturalSearchService(IProjectionRepository projections, IPri
         {
             if (inputs.Length > 0)
             {
-                ranked = await reranker().RerankAsync((shared is null ? new AiContext(actor, runId, "search-rerank-v2", Retriever.TaxonomyVersion, inputVersion, [], inputs) : shared with { PromptVersion = "search-rerank-v2", Candidates = inputs })
+                ranked = await reranker().RerankAsync((shared is null ? new AiContext(actor, runId, "search-rerank-v3", Retriever.TaxonomyVersion, inputVersion, [], inputs) : shared with { PromptVersion = "search-rerank-v3", Candidates = inputs })
                     with { EvidenceBytesPerCandidate = rules.EvidenceBytesPerCandidate }, request.Query, ct);
                 status = ranked.Status == AiStatus.Succeeded ? ranked.Value?.Items.Length == 0 ? "all_unsuitable" : "succeeded" :
                     ranked.Failure switch { AiFailure.Refused => "refused", AiFailure.Truncated => "truncated", AiFailure.Budget => "budget_stopped", AiFailure.Stopped => "stopped", _ => "not_performed:" + ranked.Failure?.ToString().ToLowerInvariant() };

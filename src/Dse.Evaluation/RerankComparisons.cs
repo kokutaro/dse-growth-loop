@@ -17,6 +17,8 @@ public sealed record ComparisonVariation(string QuestionId, string CandidateSha2
 
 public static class RerankComparisons
 {
+    public const string OpenAiPrompt = "openai-rerank-eval-v2";
+
     // Includes all evidence, version fields and classifications, independent of presentation order.
     public static string CandidateHash(Candidate[] candidates) => Convert.ToHexStringLower(SHA256.HashData(
         JsonSerializer.SerializeToUtf8Bytes(candidates.OrderBy(c => c.EntityType, StringComparer.Ordinal)
@@ -48,7 +50,9 @@ public static class RerankComparisons
             if (string.IsNullOrWhiteSpace(item.Reason) || item.EvidenceIds.Length == 0 ||
                 item.EvidenceIds.Distinct().Count() != item.EvidenceIds.Length ||
                 item.EvidenceIds.Any(id => !evidence.Any(s => s.Id == id)) ||
-                !evidence.Any(s => item.EvidenceIds.Contains(s.Id) && s.Text.Contains(item.Reason, StringComparison.Ordinal)))
+                (response.PromptVersion == OpenAiPrompt
+                    ? !evidence.Any(s => s.Id == item.EvidenceIds[0] && s.Text == item.Reason)
+                    : !evidence.Any(s => item.EvidenceIds.Contains(s.Id) && s.Text.Contains(item.Reason, StringComparison.Ordinal))))
                 throw new ArgumentException("送信根拠にないIDまたは引用です。");
         }
         return response.Items.Select(i => i.EntityId).ToArray();
