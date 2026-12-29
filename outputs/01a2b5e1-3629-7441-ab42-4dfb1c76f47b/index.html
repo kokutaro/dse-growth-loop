@@ -212,7 +212,7 @@ footer{margin-top:38px;padding:18px 0 max(30px,env(safe-area-inset-bottom));bord
 .comparison .barline{display:flex;align-items:stretch;border-radius:6px;overflow:hidden;background:var(--hint);line-height:26px;color:white;flex:1;font-size:13px;font-weight:620}
 .comparison button{min-height:44px;width:100%;padding:0;color:var(--navy);font-size:14px;text-align:center}
 .comparison button b{color:var(--link);margin-left:4px}
-.comparison button strong{width:44px;text-align:right}
+.comparison button strong{width:44px;min-width:3.25em;white-space:nowrap;text-align:right}
 .comparison p{color:var(--muted);font-size:13px;margin-top:5px}
 .rankPage .comparison ol{gap:0}
 .takeaway{line-height:1.8;font-size:15px;margin:14px 2px 20px;padding-inline-start:13px;border-inline-start:3px solid var(--mid)}
@@ -235,7 +235,7 @@ footer{margin-top:38px;padding:18px 0 max(30px,env(safe-area-inset-bottom));bord
 .rankDetail{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:32px;align-items:start}
 .rankDetail .query{position:sticky;top:94px;line-height:1.85;padding:25px;border:1px solid var(--line);border-radius:16px;background:var(--paper)}
 .queryHead>span,.sourceCount{color:var(--accent);font-weight:650;font-size:13px}
-.query h2{margin:7px 0 14px;font-size:22px}
+.query h2{margin:7px 0 14px;font-size:22px;text-wrap:balance;word-break:auto-phrase}
 .query .action{margin-top:6px;width:100%}
 .inspectCapture{display:flex;align-items:center;justify-content:center;color:var(--link);width:100%;gap:6px;font-size:14px;font-weight:660;margin-top:12px;min-height:44px;border-radius:10px;border:1px solid var(--line)}
 .rankOverview{margin-bottom:16px}
