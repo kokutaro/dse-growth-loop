@@ -44,7 +44,8 @@ public static class ChatSmoke
             l.Attempts != 1 || l.Concurrency != 1 || l.InputTokens > 8000 || l.OutputTokens > 3000 ||
             (l.AccountingEnabled && (l.DailyCalls is < 1 or > 80 || l.DailyTokens is < 1 or > 1000000 || l.DailyJpy is <= 0 or > 100)))
             throw new InvalidOperationException("Chat smoke requires explicit bounded Azure/live/dummy approval");
-        _ = AiModel.Read(c, "Jev", l.OutputTokens); _ = AiModel.Read(c, "Foundry", l.OutputTokens);
+        _ = AiModel.Read(c, l.OutputTokens);
+        if (!OpenAiCredentials.IsConfigured(c["OPENAI_API_KEY"])) throw new InvalidOperationException("OpenAI key required");
     }
 
     public static async Task<bool> RunAsync(IConfiguration c, IdentityResolver identities, IPrimaryRepository repository,

@@ -10,7 +10,7 @@ public static class BusinessAnalysisLiveRuntime
     public static string ConfigurationHash(IConfiguration config)
     {
         if (IsFixture(config)) return "fixture-v1";
-        var limits = AiLimits.Read(config); var model = AiModel.Read(config, "Foundry", limits.OutputTokens);
+        var limits = AiLimits.Read(config); var model = AiModel.Read(config, limits.OutputTokens);
         return SnapshotHash(limits, model);
     }
     internal static string SnapshotHash(AiLimits limits, AiModel model)
@@ -21,6 +21,7 @@ public static class BusinessAnalysisLiveRuntime
         return ConversationService.Hash(RecordJson.Canonical(snapshot));
     }
     public static bool IsFixture(IConfiguration config) => config["Data:Mode"] == "Demo" && config["Ai:Mode"] == "Mock";
+    internal static string Tenant(IConfiguration config) => config["Data:Mode"] == "Demo" ? "demo" : config["Auth:TenantId"] ?? "";
     public static void ValidateForStart(IConfiguration config)
     {
         if (IsFixture(config))
@@ -29,18 +30,20 @@ public static class BusinessAnalysisLiveRuntime
                 throw new DomainException(409,"AI_BUDGET_STOPPED");
             return;
         }
-        if (config["Data:Mode"] != "Azure" || config["Ai:Mode"] != "Live" || config["BusinessAnalysis:Enabled"] != "true")
+        if (config["Data:Mode"] is not ("Azure" or "Demo") || config["Ai:Mode"] != "Live" || config["BusinessAnalysis:Enabled"] != "true")
             throw new DomainException(501, "ANALYSIS_LIVE_NOT_ENABLED");
         try
         {
             var limits = AiLimits.Read(config);
             if (limits.Stopped || !limits.LiveOptIn) throw new DomainException(409, "AI_BUDGET_STOPPED");
-            if (!RecordJson.IsId(config["Auth:TenantId"] ?? "") || limits.AccountingEnabled && (limits.DailyTokens <= 0 || limits.UsdToJpy <= 0 ||
+            if (!RecordJson.IsId(Tenant(config)) || !OpenAiCredentials.IsConfigured(config["OPENAI_API_KEY"]) ||
+                (config["Data:Mode"] == "Demo" && string.IsNullOrWhiteSpace(config["Data:LocalPath"])) ||
+                limits.AccountingEnabled && (limits.DailyTokens <= 0 || limits.UsdToJpy <= 0 ||
                 (!limits.Weekly && (limits.DailyCalls <= 0 || limits.DailyJpy <= 0)) ||
                 (limits.Weekly && (limits.WeeklyCalls <= 0 || limits.WeeklyTotalJpy <= 0)) ||
                 string.IsNullOrWhiteSpace(limits.PriceVersion) || limits.PriceVersion == "unapproved" || string.IsNullOrWhiteSpace(limits.FxVersion) || limits.FxVersion == "unapproved"))
                 throw new DomainException(422, "ANALYSIS_LIVE_CONFIGURATION_INVALID");
-            _ = AiModel.Read(config, "Foundry", limits.OutputTokens);
+            _ = AiModel.Read(config, limits.OutputTokens);
         }
         catch (Exception e) when (e is FormatException or InvalidOperationException or OverflowException or ArgumentException)
         { throw new DomainException(422, "ANALYSIS_LIVE_CONFIGURATION_INVALID"); }

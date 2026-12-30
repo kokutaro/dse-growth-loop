@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="referrer" content="no-referrer">
+<title>匿名の協力者検索 ｜ DSE Growth Loop</title>
+<style>
+:root{
+ color-scheme:light;--bg:#f4f6f9;--fg:#152a42;--muted:#52647a;--line:#d6dfe9;--paper:#fff;--soft:#edf2f7;
+ --ai:#244dba;--ait:#eaf0ff;--app:#00685c;--appt:#e0f4ec;--dur:#a15100;--durt:#fff1dc;
+ --blue:#436bda;--green:#179d86;--gold:#dc8d2f;--on:#fff;--ink:#142e50;--shade:0 6px 20px #15314906;
+ --mono:ui-monospace,Menlo,Consolas,"Arial Unicode MS",monospace;
+ --sans:-apple-system,BlinkMacSystemFont,"Helvetica Neue","Hiragino Sans","Yu Gothic UI","Noto Sans CJK JP",sans-serif
+}
+@media screen and (prefers-color-scheme:dark){
+ :root{color-scheme:dark;--bg:#0c1522;--fg:#eef5ff;--muted:#b3c5db;--line:#324760;--paper:#142335;--soft:#203349;
+ --ai:#acc5ff;--ait:#213961;--app:#79e0c5;--appt:#103832;--dur:#ffca82;--durt:#44301e;
+ --blue:#82a2ff;--green:#49c1a3;--gold:#eda647;--ink:#9bbfff;--on:#0d1c33;--shade:none}
+}
+*{box-sizing:border-box}
+html{scroll-padding-top:86px;-webkit-text-size-adjust:100%}
+body{margin:0;color:var(--fg);background:var(--bg);font:15.5px/1.75 var(--sans);line-break:strict;overflow-wrap:anywhere}
+main,.wrap{max-width:1110px;width:calc(100% - 80px);margin:auto}
+p,h1,h2,h3,h4,ol,ul,dl,dd,figure{margin:0}h1,h2,h3,h4{line-height:1.44;letter-spacing:.008em}
+h1{font-size:clamp(24px,3.5vw,38px);letter-spacing:-.025em}
+h2{font-size:clamp(22px,2.7vw,30px)}h3{font-size:18px}h4{font-size:16px}
+a{color:var(--ai);text-underline-offset:.24em;text-decoration-thickness:1px}
+button,select,input{font:inherit;color:inherit;margin:0;accent-color:var(--ai)}
+button,select,summary,input[type="range"]{cursor:pointer}
+button,a,select,input,summary{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+button{font-weight:650;border:0;background:none;border-radius:9px;padding:8px 18px;min-height:44px}
+:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+small,.note{color:var(--muted);font-size:13.5px;line-height:1.7}
+code,.mono{font:600 .94em/1.5 var(--mono);letter-spacing:0}
+strong{font-weight:700}b{font-weight:650}.stack{display:grid;align-content:start;gap:16px}
+.top,.title,.row,.nav,.key,.brand,.spread,.pick,.meta{display:flex;align-items:center;gap:12px}
+.top,.spread,.title,.nav{justify-content:space-between}.row,.meta,.key,.spread{flex-wrap:wrap}
+.top{padding:22px 0 14px;gap:8px}.brand{font-size:16px;font-weight:720;letter-spacing:-.02em;gap:8px}
+.brand svg{width:28px;height:28px;color:var(--ai)}
+.top a{font-size:14px;font-weight:600;display:flex;align-items:center;gap:6px;min-height:44px;text-decoration:none}
+.top a svg{width:18px;height:18px}
+header{padding:12px 0 25px}
+.meta{font-size:12px;letter-spacing:.05em;font-weight:620;color:var(--muted);gap:10px;margin-bottom:10px}
+.pill,.badge{display:inline-flex;align-items:center;gap:6px;width:fit-content;border-radius:6px;font-size:13px;line-height:1.5;font-weight:670;padding:4px 9px;background:var(--soft);color:var(--muted)}
+.pill{border-radius:20px;color:var(--dur);background:var(--durt);font-size:12px}
+.ai{background:var(--ait);color:var(--ai)}.app{background:var(--appt);color:var(--app)}.duration{color:var(--dur);background:var(--durt)}
+header p{margin-top:9px;max-width:56em;color:var(--muted);font-size:16px}
+nav{position:sticky;top:0;z-index:3;background:var(--bg);border-bottom:1px solid var(--line)}
+.nav{justify-content:flex-start;gap:32px}
+nav a{text-decoration:none;color:var(--muted);font-weight:640;line-height:1.4;display:flex;align-items:center;gap:9px;justify-content:center;padding:12px 2px;min-height:51px;border-bottom:3px solid transparent}
+nav a[aria-current]{color:var(--ai);border-color:currentColor}
+nav span,.eyebrow,.number{font:600 12px/1.4 var(--mono);letter-spacing:.08em}
+.eyebrow{color:var(--ai);display:block;margin-bottom:7px}.number{color:var(--muted)}
+section{padding:35px 0 42px;border-bottom:1px solid var(--line)}
+.title{flex-wrap:wrap;gap:14px;margin-bottom:20px}.title p{color:var(--muted);margin-top:7px}
+.panel{border-radius:17px;background:var(--paper);border:1px solid var(--line);box-shadow:var(--shade);padding:24px;min-width:0}
+.pick{padding:4px;background:var(--soft);border-radius:12px;gap:4px}
+.pick button{flex:1;white-space:nowrap;min-width:98px;color:var(--muted);padding:8px 24px}
+.pick button[aria-pressed=true]{background:var(--ink);color:var(--on)}
+.flow{display:grid;grid-template-columns:minmax(0,1fr) 52px minmax(0,1fr) 52px minmax(0,1fr);align-items:stretch}
+.flow .panel{padding:20px}.flow .panel:nth-child(3){background:var(--ait);border-color:var(--ai)}
+.flow h3{margin:12px 0 8px}.flow .em{color:var(--ai)}.flow p{font-size:15px}
+.arrow{display:grid;place-items:center;color:var(--muted);align-self:center}
+.arrow svg{height:24px;width:34px}.arrow path,.icon path{stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:11px}
+.chips span{font-size:13px;font-weight:600;background:var(--soft);padding:4px 9px;border-radius:6px}
+.data{margin-top:14px;padding-top:13px;border-top:1px solid var(--line)}
+.data .note,.note.block{display:block}.data b{display:block;margin:3px 0}
+.under{margin-top:18px;display:grid;grid-template-columns:1.14fr 1fr;gap:18px;align-items:stretch}
+.aside{border-left:3px solid var(--green);padding:12px 16px;background:var(--appt);color:var(--app);border-radius:0 9px 9px 0;font-size:14px;line-height:1.8}
+.warn{border-color:var(--gold);background:var(--durt);color:var(--dur)}
+ul{padding-left:1.35em}li+li{margin-top:5px}li::marker{color:var(--ai)}
+.equation{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+.equation div{flex:1;min-width:54px;text-align:center;padding:9px 4px;border-radius:10px;font-size:13px;font-weight:600}
+.equation b{font:650 26px/1.25 var(--mono);display:block;margin-top:3px}
+.equation .result{background:var(--ink);color:var(--on)}
+.equation i{font:500 17px var(--mono);color:var(--muted)}
+details{border-top:1px solid var(--line);margin-top:14px;padding-top:6px}
+summary{color:var(--ai);font-weight:640;line-height:1.6;min-height:44px;padding:10px 0;font-size:14px}
+details p{font-size:14px}.grid{display:grid;gap:18px;grid-template-columns:1fr 1fr;align-items:start}
+.rank{display:grid;gap:18px;grid-template-columns:minmax(0,.82fr) minmax(0,1.18fr)}
+.control label{font-size:14px;font-weight:620}.control{display:grid;gap:14px;align-content:start}
+select{display:block;min-height:46px;width:100%;border:1px solid var(--line);background:var(--paper);border-radius:9px;margin-top:6px;padding:8px 10px;font-size:16px}
+input[type=range]{width:100%;min-height:44px;display:block}
+input:disabled,select:disabled{opacity:.65;cursor:default}
+output{color:var(--ai);font-size:16px;font-variant-numeric:tabular-nums}
+.link{display:inline-flex;align-items:center;justify-content:center;min-height:44px;color:var(--ai);padding:4px 0;font-size:14px;font-weight:650}
+.key{font-size:13px;gap:14px}.key b{display:flex;align-items:center;gap:6px;font-weight:540}
+.key b:before{content:"";width:12px;height:12px;border-radius:3px;background:var(--bar)}
+.match{--bar:var(--blue)}.role{--bar:var(--green)}.months{--bar:var(--gold)}
+.entry{padding:14px 0;border-top:1px solid var(--line)}
+.entry .line{display:grid;grid-template-columns:auto 1fr auto;align-items:baseline;gap:11px}
+.ord{font-size:13px;color:var(--muted)}.score{font:670 20px var(--mono);text-align:right}
+.bar{display:flex;background:var(--soft);height:14px;border-radius:4px;overflow:hidden;margin:9px 0}
+.bar span{background:var(--bar)}.formula{font-variant-numeric:tabular-nums}
+.rules{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:18px;margin-top:18px}
+.rule h3{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+.rule h3:before{content:"";width:5px;height:20px;border-radius:4px;background:var(--bar)}
+.rule dl div{display:flex;align-items:baseline;justify-content:space-between;font-size:14px;gap:12px;padding:7px 0;border-top:1px solid var(--line)}
+.rule dd{font-family:var(--mono);font-weight:610;white-space:nowrap}
+.intervals{display:grid;gap:10px;margin:12px 0}.timeline{display:grid;grid-template-columns:repeat(12,1fr);gap:3px}
+.timeline span{font-size:12px;grid-column:var(--from) / span var(--span);text-align:center;border-radius:5px;padding:5px 1px;font-weight:610;line-height:1.5}
+.pipe{display:grid;grid-template-columns:repeat(5,1fr);position:relative;list-style:none;padding:0;gap:16px;counter-reset:step}
+.pipe li{position:relative;margin:0;min-width:0;counter-increment:step}
+.pipe li:before{display:grid;place-items:center;content:counter(step);width:31px;height:31px;border-radius:50%;background:var(--appt);color:var(--app);font:650 15px var(--mono);margin-bottom:10px}
+.pipe li:nth-child(3):before{background:var(--ait);color:var(--ai)}
+.pipe li:not(:last-child):after{content:"";position:absolute;top:15px;left:38px;right:-9px;border-top:1.5px dashed var(--line)}
+.pipe p{font-size:14px;color:var(--muted);margin-top:6px}
+.limit{padding:13px 15px;border-radius:10px;font-size:14px}
+.limit h4{margin-bottom:6px}.limit ul{padding-left:1.1em}
+.limit li::marker{color:inherit}
+.check{display:grid;grid-template-columns:125px 1fr;gap:14px;align-items:start;border-top:1px solid var(--line);padding:14px 0;font-size:14.5px}
+.check:last-child{padding-bottom:0}
+footer{padding:26px 0 calc(28px + env(safe-area-inset-bottom));font-size:13px;color:var(--muted)}
+.print-only{display:none}
+@media screen and (max-width:960px){
+ main,.wrap{width:calc(100% - 48px)}.flow{grid-template-columns:1fr 32px 1fr 32px 1fr}
+ .arrow svg{width:24px}.panel,.flow .panel{padding:17px}.rank,.under,.rules,.grid{gap:13px}
+ .under{grid-template-columns:1fr 1fr}.equation{gap:5px}
+ .nav{gap:24px}nav a{font-size:14px}
+}
+@media screen and (max-width:780px){
+ .top{padding:12px 0 6px}.title{align-items:flex-start}
+ .flow{grid-template-columns:1fr}.arrow{height:29px}.arrow svg{transform:rotate(90deg);width:20px}
+ .flow .panel{padding:16px 18px}.flow h3{margin:9px 0 5px}
+ .under,.grid,.rules,.rank{grid-template-columns:1fr}.pipe{grid-template-columns:1fr;gap:0}
+ .pipe li{padding:0 0 18px 44px}.pipe li:last-child{padding-bottom:0}
+ .pipe li:before{position:absolute;top:0;left:0}
+ .pipe li:not(:last-child):after{border-left:1.5px dashed var(--line);border-top:0;top:36px;left:15px;bottom:5px;right:auto}
+ .nav{display:grid;grid-template-columns:repeat(4,1fr);gap:5px}
+ .title{margin-bottom:14px}header{padding:9px 0 15px}section{padding:24px 0 29px}
+ nav a{gap:5px}.rules{grid-template-columns:1fr 1fr}.rules .rule:last-child{grid-column:1/-1}
+ .rank .control{gap:10px}.control label{min-width:0}
+}
+@media screen and (max-width:580px){
+ main,.wrap{width:calc(100% - 32px)}
+ .brand{font-size:15px}.brand svg{width:23px;height:23px}
+ header p{font-size:15px;margin-top:7px}header p code{white-space:nowrap}
+ .top a{font-size:13px}.pick{width:100%}.pick button{padding:7px 10px}
+ .rules{grid-template-columns:1fr}.nav{gap:2px}nav a{font-size:14px;padding:10px 0;min-height:48px}nav span{display:none}
+ .stack{gap:13px}.check{grid-template-columns:1fr;gap:4px}.check .badge{margin-bottom:3px}
+ .eyebrow{font-size:11px;margin-bottom:5px}.panel{border-radius:14px}
+ .equation b{font-size:23px}.note,small{font-size:13px}
+ .under{margin-top:13px}.aside{padding:11px 13px}.entry .line{gap:8px;font-size:14px}
+}
+@media screen and (max-width:365px){
+ main,.wrap{width:calc(100% - 24px)}nav a{font-size:13px}.brand{font-size:14px}
+ .panel,.flow .panel{padding:14px}.equation div{min-width:45px;font-size:12px}.equation{gap:3px}.equation i{font-size:13px}
+ .key{gap:10px}.brand{gap:6px}h1{font-size:22px}
+}
+@page{size:A4 portrait;margin:13mm 12mm}
+@media print{
+ body{font-size:10pt;line-height:1.6;background:var(--paper);print-color-adjust:exact;-webkit-print-color-adjust:exact}
+ main,.wrap{width:100%;max-width:none}nav,.top a,footer,.screen-only,.pick,details{display:none!important}
+ .print-only{display:block}.top{padding:0 0 8px}header{padding:6px 0 13px;border-bottom:1px solid var(--line)}
+ h1{font-size:23pt}h2{font-size:17pt}h3{font-size:12.5pt}h4{font-size:11pt}
+ .meta,.badge,.number,.eyebrow{font-size:9pt}p,.flow p,header p,.pipe p,.check,.rule dl div,.limit,.aside{font-size:10pt!important}
+ .note,small{font-size:9pt}section{padding:0;border:none;break-before:page}section:first-child{break-before:auto;padding-top:15px}
+ .title{margin-bottom:13px}.panel,.flow .panel{padding:14px;border-radius:10px;box-shadow:none;break-inside:avoid}
+ .grid,.rules,.stack,.under,.rank{gap:10px}.under{margin-top:10px}
+ #ranking,#method{zoom:.90}
+ .print-label{margin-bottom:13px!important}
+ #ranking .rank{grid-template-columns:0.76fr 1.24fr}
+ #ranking .entry{padding:7px 0} #ranking .bar{height:10px;margin:5px 0}
+ #method .check{grid-template-columns:100px 1fr;gap:9px;padding:7px 0}
+ #method .panel{padding:11px}
+ #ranking .panel{padding:12px} #ranking .rule dl div{padding:4px 0} #method .limit{padding:10px} #method .stack{gap:9px}
+ #method .pipe p{font-size:9pt!important} #method h4{font-size:10.5pt}
+ .title{margin-bottom:11px}.rules{margin-top:13px}.rule h3{margin-bottom:8px}.rule dl div{padding:5px 0}
+ .print-only h3{margin-bottom:10px}.entry{padding:10px 0}.pipe{gap:12px}.pipe li:before{margin-bottom:7px}
+ .check{padding:12px 0}.print-label{margin:0 0 22px;padding:0 0 10px;border-bottom:1px solid var(--line);font:600 10pt var(--sans);color:var(--muted)}
+}
+.capture{margin-top:18px;border:1px solid var(--line);background:var(--paper);border-radius:13px;padding:4px 18px}
+.capture summary{font-size:15px}
+.capture figure{margin:8px auto 20px;text-align:center}
+.capture img{display:block;max-width:100%;height:auto;margin:auto;border-radius:12px}
+.capture figcaption{margin:9px auto 0;font-size:13px;color:var(--muted)}
+.measured{width:100%;border-collapse:collapse;font-size:14.5px}
+.measured th,.measured td{padding:9px 11px;text-align:left;border-bottom:1px solid var(--line)}
+.measured th{font-weight:620}
+.measured thead th{font-size:13px;color:var(--muted);background:var(--soft)}
+.measured :is(th,td):is(:nth-child(2),:nth-child(3)){text-align:center;white-space:nowrap;width:14%}
+.measured td:nth-child(3){font-weight:680;color:var(--ai)}
+.measured .changed{background:var(--ait)}
+#reversal .capture{margin:0}
+.rank-proof>div{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center}
+.rank-proof span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}
+@media screen{
+ .rank-proof>div{border-top:1px solid var(--line);padding:10px 0}
+ .rank-proof>div:last-child{padding-bottom:0}
+ .rank-proof b{color:var(--app)}
+ .rank-proof span:last-child{font-weight:600}
+}
+@media screen and (max-width:660px){
+ .rank-proof>div{grid-template-columns:auto 1fr;gap:3px 12px}
+ .rank-proof span:last-child{grid-column:2;grid-row:1;text-align:right;font-size:14px;color:var(--muted)}
+ .rank-proof span:nth-child(2){grid-column:1/-1;font-size:14px}
+}
+.comparisons{display:grid;gap:12px}
+.comparisons>div{display:grid;align-items:center;grid-template-columns:8em minmax(0,1fr) 6em;gap:10px;font-size:14px;font-variant-numeric:tabular-nums}
+.track{background:var(--soft);height:15px;position:relative;border-radius:5px}
+.track i{display:block;height:100%;border-radius:5px;background:var(--blue)}
+.track:after{content:"";position:absolute;top:-4px;bottom:-4px;left:82%;border-left:2px solid var(--fg)}
+@media screen and (max-width:580px){
+ .capture{padding:3px 10px}.capture summary{font-size:14px}
+ .measured{font-size:13px}.measured thead th{font-size:12px}
+ .measured th,.measured td{padding:8px 4px}
+ .measured th:first-child{width:43%}
+ .comparisons>div{font-size:13px;gap:6px;grid-template-columns:7em minmax(0,1fr) 5em}
+}
+@media print{
+ .measured{font-size:9pt}.measured th,.measured td{padding:4px 9px}
+ .comparisons>div{font-size:9.5pt}.comparisons{gap:9px}.track{height:10px}
+ #checks .panel{padding:10px 12px}
+ #checks .stack{gap:8px}
+ #checks .aside{padding:8px 12px}
+}
+</style>
+</head>
+<body>
+<div class="wrap top">
+ <div class="brand">
+  <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M3 10 16 3l13 7-13 7zM3 16l13 7 13-7M3 22l13 7 13-7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  DSE Growth Loop
+ </div>
+ <a href="anonymous-matching.pdf" class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>PDFを開く</a>
+</div>
+<header class="wrap">
+ <div class="meta"><span class="pill">実APIで動作確認済み</span>2026.12.28　 / 　匿名の協力者検索</div>
+ <h1>この相談を、誰に頼めそうか</h1>
+ <p><code>gpt-6-luna</code> が相談と案件のつながりを読み取り、アプリが実務経験の確からしさ、役割、期間をもとに候補を並べます。相談者には、匿名の候補と推薦理由を示します。</p>
+</header>
+<nav aria-label="資料の目次">
+ <div class="wrap nav">
+  <a href="#examples" aria-current="location"><span>01</span>相談例</a>
+  <a href="#ranking"><span>02</span>順位の試算</a>
+  <a href="#method"><span>03</span>検索手順</a>
+  <a href="#checks"><span>04</span>検証結果</a>
+ </div>
+</nav>
+<main>
+ <section id="examples" aria-labelledby="example-title">
+  <div class="title">
+   <div><span class="eyebrow">01　/　MATCH</span><h2 id="example-title">相談から候補へ</h2></div>
+   <div class="pick" role="group" aria-label="相談例を選択">
+    <button type="button" data-example="0" aria-pressed="true">ラダー</button>
+    <button type="button" data-example="1" aria-pressed="false">Blazor</button>
+   </div>
+  </div>
+  <div class="screen-only">
+   <div class="flow" aria-live="polite">
+    <article class="panel">
+     <div class="spread"><span class="badge">相談者の質問</span><span class="number">01</span></div>
+     <h3 id="question"></h3><p id="description"></p>
+     <div class="data"><span class="note">登録済みの案件から抜粋・要約</span><b id="record"></b><p id="tasks"></p></div>
+    </article>
+    <div class="arrow"><svg aria-hidden="true" viewBox="0 0 34 24"><path d="M3 12h27m-9-8 9 8-9 8"/></svg></div>
+    <article class="panel">
+     <div class="spread"><code class="em">gpt-6-luna</code><span class="number">02</span></div>
+     <h3 class="em" id="verdict"></h3><p id="why"></p>
+     <div class="data"><span class="note block">判定した根拠の要約</span><b class="mono em" id="typed"></b><small>出典と照合できる項目だけを採用</small></div>
+    </article>
+    <div class="arrow"><svg aria-hidden="true" viewBox="0 0 34 24"><path d="M3 12h27m-9-8 9 8-9 8"/></svg></div>
+    <article class="panel">
+     <div class="spread"><span class="badge app">相談者の表示</span><span class="number">03</span></div>
+     <h3>協力候補 1</h3><p id="reason"></p>
+     <div class="chips" id="hints"></div>
+     <div class="data"><small>本人の氏名、案件名、原文、点数は非表示。依頼を送るのは相談者です。</small></div>
+    </article>
+   </div>
+   <div class="under">
+    <div class="panel stack">
+     <div class="spread"><h3>この事例の配点</h3><span class="pill">実装した計算式</span></div>
+     <div class="equation" aria-live="polite">
+      <div class="ai">関連性<b id="meaning"></b></div><i>+</i>
+      <div class="app">役割<b id="role"></b></div><i>+</i>
+      <div class="duration">期間<b id="duration"></b></div><i>=</i>
+      <div class="result">合計<b id="total"></b></div>
+     </div>
+     <p class="note" id="breakdown"></p>
+     <a class="link" href="#ranking">根拠・役割・期間を変えて試す　↓</a>
+    </div>
+    <div class="panel">
+     <h3>この根拠で、どこまで言えるか</h3>
+     <p style="margin-top:9px" id="boundary"></p>
+     <details open><summary>技術名がない質問なら</summary><p id="rewrite"></p></details>
+    </div>
+   </div>
+   <details class="capture">
+    <summary>相談者の実際の画面を開く</summary>
+    <figure id="ladder-capture">
+     <img width="358" height="656" alt="ラダーの実画面。協力候補1、設計を担当、関連案件は半年以上1年未満" src="data:image/png;base64,{{ladder}}">
+     <figcaption>ラダーの相談　／　iPhone 13相当の幅で表示した実画面</figcaption>
+    </figure>
+    <figure id="blazor-capture" hidden>
+     <img width="358" height="759" alt="Blazorの実画面。協力候補1、複数の根拠から実務での使用を推定、関連案件は1年以上2年未満" src="data:image/png;base64,{{blazor}}">
+     <figcaption>Blazorの相談　／　iPhone 13相当の幅で表示した実画面</figcaption>
+    </figure>
+   </details>
+   <noscript>ブラウザでJavaScriptを有効にするか、上部のPDFを開いてください。</noscript>
+  </div>
+  <div class="print-only">
+   <article class="panel stack">
+    <h3>ラダーの書き方について　／　KEYENCEのラダーの勘所を知りたい</h3>
+    <p><b>登録情報</b>　9か月のPLC案件。ラダーのスキャンタイムを考慮した設計の記載があります。</p>
+    <p class="limit ai"><b>↓　gpt-6-luna の判定</b>　ラダー設計を直接の実務と判定。特定メーカーでの経験は、根拠がない限り断定しません。</p>
+    <p><b>↓　アプリの試算</b>　直接の実務 60 ＋ 設計担当 14 ＋ 案件9か月 12 ＝ <b>86点</b></p>
+    <p class="limit app"><b>↓　協力候補 1</b>　ラダー設計に関する実務の記載があります。設計を担当 ／ 関連案件は半年以上1年未満</p>
+   </article>
+   <article class="panel stack" style="margin-top:14px">
+    <h3>Blazorの使い方について　／　新しい案件でどこから始めればよいか</h3>
+    <p><b>登録情報</b>　7か月と10か月の2案件に Blazor WebAssembly とコーディングの記載。片方の習得スキルにも同技術が登場します。</p>
+    <p class="limit ai"><b>↓　gpt-6-luna の判定</b>　案件ごとに技術と担当作業が対応し、習得した技術とも一致します。</p>
+    <p><b>↓　アプリの試算</b>　技術と作業 36 ＋ 習得 8 ＋ 別案件 8 ＋ 担当 14 ＋ 17か月 16 ＝ <b>82点</b></p>
+    <p class="limit app"><b>↓　協力候補 1</b>　Blazorを実務で使った可能性が高いです。案件で実装を担当 ／ 関連案件は1年以上2年未満</p>
+   </article>
+  </div>
+  <div class="aside warn" style="margin-top:16px">ダミーExcel第12版にある353件の根拠から、検索可能な7案件を照合しました。依頼前を再現した各相談で同じ1人が候補になりました。元の2つの相談では参加済みのため、新規候補から外れます。</div>
+ </section>
+
+ <section id="ranking" aria-labelledby="rank-title">
+  <div class="print-only print-label">DSE Growth Loop　／　匿名の協力者検索　　02</div>
+  <div class="title"><div><span class="eyebrow">02　/　RANKING</span>
+   <h2 id="rank-title">根拠・役割・期間で順位はどう変わるか</h2>
+   <p>同じ相談に対する候補を比較します。点数は相談ごとの並べ替えにだけ使います。</p>
+  </div></div>
+  <div class="rank">
+   <div class="panel control screen-only">
+    <div class="spread"><h3>候補 A の条件</h3><button class="link" type="button" id="reset">相談例に戻す</button></div>
+    <label>相談に対する根拠
+     <select id="type">
+      <option value="60">直接の実務</option><option value="45">応用できる実務</option>
+      <option value="52">技術と作業 ＋ 習得・別案件</option>
+      <option value="44">技術と作業 ＋ 習得か別案件</option>
+      <option value="36">同じ案件で技術と作業が対応</option>
+      <option value="20">案件の技術欄のみ</option><option value="0">関連なし・対象外</option>
+     </select>
+    </label>
+    <label>該当する作業での役割
+     <select id="part">
+      <option value="20">主導・指導</option><option value="14">設計・実装などを担当</option>
+      <option value="7">補助として参加</option><option value="0">不明</option>
+     </select>
+    </label>
+    <div>
+     <div class="spread"><label for="period">関連案件の期間</label><output id="value" for="period"></output></div>
+     <input id="period" type="range" min="0" max="48" value="9">
+     <div class="spread note"><span>不明</span><span>24か月</span><span>48か月</span></div>
+    </div>
+    <p class="aside" id="calcNote"></p>
+   </div>
+   <div class="panel print-only">
+    <h3>ラダーの例</h3>
+    <p>Aは9か月の設計担当。Bは18か月の補助担当、Cは24か月の関連作業の主導者と仮定します。BとCは架空の比較対象です。</p>
+    <p style="margin-top:12px">Aの役割が不明なら72点に下がります。実際の作業や役割が確認できれば、同じ案件期間でも順位が変わります。</p>
+   </div>
+   <figure class="panel" aria-labelledby="rankLabel">
+    <div class="stack">
+     <div class="spread"><h3 id="rankLabel">候補の並び順</h3><span class="badge">試算・100点満点</span></div>
+     <div class="key"><b class="match">関連性</b><b class="role">役割</b><b class="months">期間</b></div>
+     <div id="board" aria-live="polite" aria-atomic="true"></div>
+    </div>
+    <figcaption class="note">B・Cは比較用の架空データです。異なる相談の点数は比較しません。</figcaption>
+   </figure>
+  </div>
+  <div class="rules">
+   <article class="rule match panel"><h3>関連性　最大60点</h3><dl>
+    <div><dt>直接の実務</dt><dd>60</dd></div>
+    <div><dt>応用できる実務</dt><dd>45</dd></div>
+    <div><dt>技術と作業が対応</dt><dd>36</dd></div>
+    <div><dt>習得・別案件で裏付け</dt><dd>各＋8</dd></div>
+    <div><dt>案件の技術欄のみ</dt><dd>20</dd></div>
+    <div><dt>関連なし・根拠なし</dt><dd>除外</dd></div>
+   </dl><p class="note">推定は最大52点。自己PR、資格や学習だけの記述、記入例は対象外です。</p></article>
+   <article class="rule role panel"><h3>役割　最大20点</h3><dl>
+    <div><dt>主導・指導</dt><dd>20</dd></div>
+    <div><dt>設計・実装などを担当</dt><dd>14</dd></div>
+    <div><dt>補助として参加</dt><dd>7</dd></div>
+    <div><dt>不明・技術欄のみ</dt><dd>0</dd></div>
+   </dl><p class="note">該当作業の記述に沿って判定。SE・PGの肩書だけでは主導と判断しません。</p></article>
+   <article class="rule months panel"><h3>期間　最大20点</h3><dl>
+    <div><dt>不明</dt><dd>0</dd></div>
+    <div><dt>1〜2か月</dt><dd>4</dd></div>
+    <div><dt>3〜5か月</dt><dd>8</dd></div>
+    <div><dt>6〜11か月</dt><dd>12</dd></div>
+    <div><dt>12〜23か月</dt><dd>16</dd></div>
+    <div><dt>24か月以上</dt><dd>20</dd></div>
+   </dl><p class="note">技術欄のみなら期間点は4分の1です。</p></article>
+  </div>
+  <div class="under">
+   <article class="panel">
+    <h3>同じ月は一度だけ数える</h3>
+    <div class="intervals" role="img" aria-label="同じ年に1月から8月と5月から12月に従事。同じ4か月を除き、計12か月">
+     <div class="timeline"><span class="ai" style="--from:1;--span:8">1月〜8月　8か月</span></div>
+     <div class="timeline"><span class="app" style="--from:5;--span:8">5月〜12月　8か月</span></div>
+     <div class="timeline"><span class="duration" style="--from:1;--span:12">8 ＋ 8 − 重複4 ＝ 12か月</span></div>
+    </div>
+    <p class="note">案件への参加期間です。技術を使った正味の時間は特定できません。継続中なら検索月までを数えます。</p>
+   </article>
+   <article class="panel stack">
+    <h3>1人につき、1つの順位</h3>
+    <p>同じ人の実務記載を優先します。直接の記載がなければ、根拠のまとまりごとに役割と期間を集計し、最も高い点数を使います。</p>
+    <p class="note">同点なら関連性、役割、月数の順で比較。同条件なら一定の順序にします。月数や役割が不明でも、関連する根拠があれば候補に残します。</p>
+   </article>
+  </div>
+ </section>
+
+ <section id="method" aria-labelledby="method-title">
+  <div class="print-only print-label">DSE Growth Loop　／　匿名の協力者検索　　03</div>
+  <div class="title"><div><span class="eyebrow">03　/　DATA FLOW</span>
+   <h2 id="method-title">検索する瞬間に、何をどこへ渡すか</h2>
+   <p>「AIで匿名の候補を確認」は相談と案件の意味を照合します。「登録語で検索」はアプリ内の登録語と分類を使います。</p>
+  </div></div>
+  <div class="stack">
+   <div class="panel">
+    <ol class="pipe">
+     <li><h4>相談者が操作</h4><p>進行中の相談で「AIで匿名の候補を確認」を押すと、タイトルと概要を使います。</p></li>
+     <li><h4>アプリが選別</h4><p>公開範囲・最新版・訂正を確認。本人、参加済み、依頼対象外の人を除きます。</p></li>
+     <li><h4>OpenAI が照合</h4><p><code>gpt-6-luna</code> が案件ごとに、対応する技術、担当作業、習得スキルの根拠番号を選びます。</p></li>
+     <li><h4>アプリが集計</h4><p>出典と権限を再確認。同じ技術の別案件も照合し、裏付けと役割・期間で上位10人を選びます。</p></li>
+     <li><h4>相談者が依頼</h4><p>匿名の候補を選びます。アプリが依頼直前にもう一度権限を確認します。</p></li>
+    </ol>
+   </div>
+   <div class="grid">
+    <article class="panel stack">
+     <h3>アプリ内に残す情報</h3>
+     <p>登録済みExcel → 出典付きの案件・スキル → 検索用データ。原本と本人の対応は既存の保管先で管理します。</p>
+     <div class="limit app">
+      <h4>順位計算に使用</h4><ul>
+       <li>照合された案件の開始月・終了月</li>
+       <li>本人と案件の対応、出典、訂正履歴</li>
+       <li>同じ作業を裏付ける役割の記載</li>
+      </ul>
+     </div>
+     <p class="note">役割は本人の作業から判定します。得意技術欄など、検索に公開しない案件外の記載は加点に使いません。</p>
+    </article>
+    <article class="panel stack">
+     <h3>OpenAI に送る情報</h3>
+     <p>既存のサーバーからChat Completions APIを呼び出します。厳密なJSON形式を指定し、<code>store: false</code> を設定します。</p>
+     <div class="limit ai">
+      <h4>送信する項目を限定</h4><ul>
+       <li>識別情報を検査した相談のタイトルと概要</li>
+       <li>検索ごとの一時番号と技術・作業・習得スキルの抜粋</li>
+       <li>判定区分と選択可能な根拠番号</li>
+      </ul>
+     </div>
+     <p class="note">原本、実名、連絡先、社内ID、会話履歴、正確な年月は送りません。自由文による特定のリスクは残るため、検証はダミーに限ります。</p>
+    </article>
+   </div>
+   <div class="panel stack">
+    <h3>処理の詳細</h3>
+    <div class="check"><b>呼び出し</b><div>明示操作用に <code>POST /api/v1/workspace/challenges/{id}/candidate-search</code> を使用。画面表示や再読み込みだけではOpenAIを呼びません。検索前に対象を確定し、モデル応答待ちの間は共有ロックを解放します。</div></div>
+    <div class="check"><b>意味の判定</b><div>利用可能な全案件を入力の長さに応じて分割し、順に照合します。単語一致や先頭10人で事前に切りません。アプリが番号と根拠の種類を検査し、同じ案件の記載だけを組み合わせます。</div></div>
+    <div class="check"><b>保管・表示</b><div>一時番号を照合し、氏名や原文を含まない定型文を作成。本人にひも付く処理はサーバー内に限定します。依頼用の識別子は相談者と相談に限定し、10分で失効。実行履歴と検索時の順位を分け、恒久的な人物評価は保存しません。</div></div>
+    <div class="check"><b>失敗した場合</b><div>一部の案件だけでAI順位を確定しません。AI検索の失敗を画面に示し、再試行と登録語検索の両方を用意しています。権限が変わった場合は表示・依頼を止めます。</div></div>
+   </div>
+  </div>
+ </section>
+
+ <section id="checks" aria-labelledby="test-title">
+  <div class="print-only print-label">DSE Growth Loop　／　匿名の協力者検索　　04</div>
+  <div class="title"><div><span class="eyebrow">04　/　LIVE RESULTS</span>
+   <h2 id="test-title">実APIで確かめた検索結果</h2>
+   <p>2026年12月28日、ローカルのダミーデータを複製し、元の相談を依頼前の状態で再現しました。</p>
+  </div></div>
+  <div class="stack">
+   <div class="aside"><b>修正後の実送信14回すべてで、応答モデルが gpt-6-luna と一致しました。</b><br>8問の比較、Tailscaleからの確認2回、順位比較3回と比較画面の確認1回。修正途中の2回、判定の再利用2回は別集計です。</div>
+   <article class="panel stack">
+    <h3>同じ条件で検索した人数</h3>
+    <table class="measured">
+     <thead><tr><th scope="col">質問の要点</th><th scope="col">登録語</th><th scope="col">AI</th><th scope="col">AIでの判定</th></tr></thead>
+     <tbody>
+      <tr><th scope="row">ラダーの書き方</th><td>1人</td><td>1人</td><td>設計を担当</td></tr>
+      <tr><th scope="row">Blazorの使い方</th><td>1人</td><td>1人</td><td>推定・裏付けあり</td></tr>
+      <tr><th scope="row">PLCの接点とコイル</th><td>1人</td><td>1人</td><td>直接の実務</td></tr>
+      <tr><th scope="row">C#とWebAssembly</th><td>1人</td><td>1人</td><td>推定・裏付けあり</td></tr>
+      <tr class="changed"><th scope="row">自己保持回路の書き方</th><td>0人</td><td>1人</td><td>直接の実務</td></tr>
+      <tr class="changed"><th scope="row">Razor部品の操作</th><td>0人</td><td>1人</td><td>推定・裏付けあり</td></tr>
+      <tr class="changed"><th scope="row">看護師のキャリアラダー</th><td>1人</td><td>0人</td><td>分野が違う</td></tr>
+      <tr><th scope="row">桜の剪定と施肥</th><td>0人</td><td>0人</td><td>該当なし</td></tr>
+     </tbody>
+    </table>
+    <p class="note">言い換え2件で対象者が見つかり、人事制度の「ラダー」では制御系の協力者が外れました。</p>
+   </article>
+   <article class="panel stack">
+    <h3>同じ17か月で、根拠が違うとき</h3>
+    <p>Blazorの相談で、登録済みの協力者（82点）と架空の1人を比較しました。下は比較相手の点数と順位です。</p>
+    <div class="comparisons" role="img" aria-label="実装を明記した人は90点で1位。技術と作業の対応だけなら66点で2位。技術欄のみなら24点で2位。">
+     <div><b>実装を明記</b><div class="track"><i style="width:90%"></i></div><b>90点　1位</b></div>
+     <div><b>技術と作業</b><div class="track"><i style="width:66%"></i></div><b>66点　2位</b></div>
+     <div><b>技術欄のみ</b><div class="track"><i style="width:24%"></i></div><b>24点　2位</b></div>
+    </div>
+    <p class="note">縦線は82点。技術欄だけのときは、実務での使用や役割を推定しません。</p>
+   </article>
+   <article id="reversal" class="panel stack">
+    <h3>実装担当どうしで比べた結果</h3>
+    <p>同じ役割、同じ期間でも、習得スキルと別案件の記載で16点の差がつきました。</p>
+    <div class="rank-proof">
+     <div><b>1位　82点</b><span>登録済みの協力者。習得と別案件の裏付けあり</span><span>52 ＋ 14 ＋ 16</span></div>
+     <div><b>2位　66点</b><span>比較用の協力者。技術と作業の対応のみ</span><span>36 ＋ 14 ＋ 16</span></div>
+    </div>
+    <details class="capture">
+     <summary>2人の順位と理由を実際の相談者画面で見る</summary>
+     <figure>
+      <img width="950" height="671" alt="実装担当で同じ17か月の2人。1位には複数案件と習得スキルの裏付けがあります。" src="data:image/png;base64,{{reversal}}">
+      <figcaption>スマートフォンでは2本指で拡大できます。点数は検証用の内訳で、相談者に表示しません。</figcaption>
+     </figure>
+    </details>
+   </article>
+   <div class="aside warn">元の2ルームは参加済みのため、参加依頼前の相談を複製して確認しました。元データは変更せず、依頼も送っていません。ダミーデータの結果で、組織全体の精度は未測定です。</div>
+  </div>
+ </section>
+</main>
+<footer class="wrap spread"><span>DSE Growth Loop　／　ローカル検証・ダミーデータ</span><a href="#examples">相談例に戻る ↑</a></footer>
+<script>
+'use strict';
+const get = id => document.getElementById(id);
+const put = (id, value) => { get(id).textContent = value; };
+const examples = [
+ {question:'ラダーの書き方について',description:'KEYENCEのラダーの勘所を知りたい。',
+  record:'PLCの案件　9か月', tasks:'ラダーのスキャンタイムを考慮して設計。PLCのコーディングや試験にも参加。',
+  verdict:'書き方と設計経験がつながる',why:'ラダーの動作を意識した設計は、書き方の相談に直接関係します。',
+  typed:'直接の実務 → 1案件',reason:'ラダー設計に関する実務の記載があります。',
+  hints:['設計を担当','関連案件は半年以上1年未満'],
+  breakdown:'スキャンタイムを意識した設計の記載を照合しました。関連する9か月の案件で計算します。',
+  boundary:'設計に携わったことは読み取れます。主導したことや、特定メーカーでの経験は、裏付けがなければ表示しません。',
+  rewrite:'「自己保持回路の書き方」でも同じ協力者が1人見つかりました。登録語での検索結果は0人でした。',kind:60,part:14,months:9},
+ {question:'Blazorの使い方について',description:'新しい案件でBlazorを使います。どこから始めればよいでしょうか。',
+  record:'Webの2案件　7か月 ＋ 10か月',tasks:'いずれもBlazor WebAssemblyを採用し、本人がコーディングを担当。習得スキルにも記載があります。',
+  verdict:'技術と作業が2案件で対応',why:'技術とコーディングの記載がそろっています。片方の案件では、Blazor WebAssemblyへの理解も習得スキルに含まれます。',
+  typed:'担当作業 ＋ 技術 ＋ 習得',reason:'「Blazor」を実務で使った可能性が高いです。複数の案件で技術欄と担当作業が一致し、習得スキルにも記載があります。',
+  hints:['案件で実装を担当','関連案件は1年以上2年未満'],
+  breakdown:'技術と作業の対応36点に、習得スキルと別案件の裏付けを各8点加算。実装の明記がある場合の60点と区別します。',
+  boundary:'関連案件への参加は合計17か月です。Blazorで実装した機能や、実際に使った月数までは確認できません。',
+  rewrite:'「Razorコンポーネントの使い方」でも同じ協力者が1人見つかりました。登録語での検索結果は0人でした。',kind:52,part:14,months:17}
+];
+let choice = 0;
+const kinds = {60:'直接の実務',45:'応用できる実務',52:'推定・裏付け2種',44:'推定・裏付け1種',36:'技術と作業',20:'技術欄のみ',0:'対象外'};
+const roles = {20:'主導・指導',14:'担当',7:'補助',0:'役割不明'};
+function points(id, kind, part, months) {
+ const role = kind >= 36 ? part : 0;
+ const period = months >= 24 ? 20 : months >= 12 ? 16 : months >= 6 ? 12 : months >= 3 ? 8 : months >= 1 ? 4 : 0;
+ const duration = kind === 20 ? period/4 : kind === 0 ? 0 : period;
+ return {id,kind,role,months,duration,total:kind+role+duration};
+}
+function make(tag, cls, text) {
+ const el = document.createElement(tag);
+ if(cls) el.className = cls;
+ if(text !== undefined) el.textContent = text;
+ return el;
+}
+function priority(kind) { return kind===60?4:kind===45?3:kind>=36?2:1; }
+function update() {
+ const a = points('A',Number(get('type').value),Number(get('part').value),Number(get('period').value));
+ const others = choice ? [points('B',60,14,17),points('C',36,14,17)] : [points('B',60,7,18),points('C',45,20,24)];
+ const c = [a,...others].filter(v => v.kind > 0)
+  .sort((l,r)=>r.total-l.total || priority(r.kind)-priority(l.kind) || r.role-l.role || r.months-l.months || l.id.localeCompare(r.id));
+ get('part').disabled = a.kind < 36;
+ get('period').disabled = a.kind === 0;
+ put('value', !a.kind ? '対象外' : a.months ? a.months + 'か月' : '不明');
+ put('calcNote', !a.kind ? '根拠がない候補 A は順位に含めません。' :
+  '候補 A は' + (c.findIndex(v=>v.id==='A')+1)+'位。'+
+  (a.kind === 20 ? '技術欄のみの場合は役割の加点なし。期間点は4分の1です。' :
+   '関連性 '+a.kind+' ＋ 役割 '+a.role+' ＋ 期間 '+a.duration+' の合計で'+a.total+'点です。'));
+ put('rankLabel',(choice ? 'Blazor' : 'ラダー')+'の候補順位');
+ get('board').replaceChildren(...c.map((v,i)=>{
+  const row = make('div','entry');
+  const line = make('div','line');
+  line.append(make('span','ord',(i+1)+'位'), make('b','', '候補 '+v.id+'　'+kinds[v.kind]),make('span','score',v.total+'点'));
+  const bar = make('div','bar');
+  bar.setAttribute('aria-hidden','true');
+  for(const [key,n] of [['match',v.kind],['role',v.role],['months',v.duration]]){
+   const el = make('span',key); el.style.width=n+'%'; bar.append(el);
+  }
+  const work = v.kind === 20 ? '実務未確認' : roles[v.role];
+  const time = v.months ? v.months+'か月' : '期間不明';
+  row.append(line,bar,make('div','note formula',work+' ／ '+time+'　　'+v.kind+' ＋ '+v.role+' ＋ '+v.duration));
+  return row;
+ }));
+}
+function choose(i) {
+ choice=i;
+ get('ladder-capture').hidden = i !== 0;
+ get('blazor-capture').hidden = i !== 1;
+ const ex=examples[i];
+ document.querySelectorAll('[data-example]').forEach(el=>el.setAttribute('aria-pressed', String(+el.dataset.example===i)));
+ for(const id of ['question','description','record','tasks','verdict','why','typed','reason','breakdown','boundary','rewrite']) put(id,ex[id]);
+ get('hints').replaceChildren(...ex.hints.map(t=>make('span','',t)));
+ const score=points('A',ex.kind,ex.part,ex.months);
+ put('meaning',ex.kind); put('role',score.role); put('duration',score.duration); put('total',score.total);
+ get('type').value=String(ex.kind); get('part').value=String(ex.part); get('period').value=String(ex.months);
+ update();
+}
+document.querySelectorAll('[data-example]').forEach(el=>el.addEventListener('click',()=>choose(+el.dataset.example)));
+for(const id of ['type','part','period']) get(id).addEventListener('input',update);
+get('reset').addEventListener('click',()=>choose(choice));
+const links=[...document.querySelectorAll('nav a')];
+function follow() {
+ const bottom=window.innerHeight+window.scrollY>=document.documentElement.scrollHeight-5;
+ const here=bottom ? links.at(-1) : links.filter(a=>get(a.hash.slice(1)).getBoundingClientRect().top<120).pop() || links[0];
+ links.forEach(a=>{if(a===here) a.setAttribute('aria-current','location'); else a.removeAttribute('aria-current');});
+}
+window.addEventListener('scroll',follow,{passive:true}); window.addEventListener('resize',follow);
+let saved;
+window.addEventListener('beforeprint',()=>{saved=[choice,get('type').value,get('part').value,get('period').value];choose(0);});
+window.addEventListener('afterprint',()=>{if(!saved)return;choose(saved[0]);['type','part','period'].forEach((id,i)=>get(id).value=saved[i+1]);update();saved=null;});
+choose(0);follow();
+</script>
+</body>
+</html>

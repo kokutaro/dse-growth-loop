@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Frozen full-cohort Issue 30 evaluation; planning and scoring never send requests."""
+"""Issue 30 historic full-cohort Luna6 plan reconstruction and offline scoring only."""
 import argparse
 import csv
 import io
@@ -30,7 +30,7 @@ def reusable(task, sources):
         if match:
             response = next((r for r in responses if key(r) == key(match) and r['status'] == 'success'), None)
             if response:
-                parsed = llm.parse(response['wireAttempts'][-1]['body'], task)
+                parsed = llm.parse(response['wireAttempts'][-1]['body'], task, llm.ARCHIVE_MODEL)
                 if [{'entityId': i['candidateId'], 'reason': i['reason'], 'evidenceIds': i['evidenceIds']} for i in parsed] != response['items']:
                     raise ValueError('Prior raw response mismatch')
                 return {'taskId': task['id'], 'source': name, 'payloadSha256': llm.sha(llm.encode(llm.payload(task, 'dse-luna6-eval'))),
@@ -52,7 +52,7 @@ def prepare():
     for task in tasks:
         if task['skip']:
             skipped.append({**{k: task[k] for k in ('questionId','candidateSha256','order','attempt')},
-                'modelVersion': llm.MODEL_RESPONSE, 'promptVersion': llm.PROMPT, 'evidenceBytes': 1000,
+                'modelVersion': llm.ARCHIVE_MODEL, 'promptVersion': llm.ARCHIVE_PROMPT, 'evidenceBytes': 1000,
                 'includeProbabilities': False, 'status': 'success', 'items': [], 'wireAttempts': [],
                 'costUsd': '0', 'origin': 'no_inference_empty_candidates'})
         else:
@@ -63,10 +63,10 @@ def prepare():
     plans = {}
     for split in ('tuning','final'):
         requests = [t for t in new if qs[t['questionId']]['split'] == split]
-        plan = {'modelVersion': llm.MODEL_RESPONSE, 'promptVersion': llm.PROMPT, 'parseRetries': 3,
+        plan = {'modelVersion': llm.ARCHIVE_MODEL, 'promptVersion': llm.ARCHIVE_PROMPT, 'parseRetries': 3,
                 'captureCodeSha256': prior.digest(ROOT / 'scripts/llm_rerank_evaluation.py'),
                 'minimumRequestIntervalSeconds': 1, 'stopOnHttp429': True, 'requests': requests}
-        reservation = sum((llm.task_reservation(t)*4 for t in requests), Decimal(0))
+        reservation = sum((Decimal('.0026')*4 for t in requests), Decimal(0))
         if len(requests)>69 or reservation>Decimal('.75'): raise ValueError('Split budget exceeded')
         prior.save(PLAN / f'{split}-plan.json', plan)
         plans[split] = {'requests':len(requests),'maximumWireAttempts':len(requests)*4,'reservationUsd':str(reservation),'creditUsd':'.75'}
@@ -127,9 +127,7 @@ def aggregate(rows):
 
 def score(output):
     if output.exists(): raise ValueError('Output exists')
-    manifest=prior.load(PLAN/'manifest.json')
-    for name,expected in manifest['sha256'].items():
-        if prior.digest(ROOT/name)!=expected: raise ValueError('Frozen input changed: '+name)
+    manifest=prior.archived_manifest(PLAN/'manifest.json','6469849365f1a52bd9e5172d0c7e1b95890fe1d16958dedcb0e37f9474e344ab')
     tasks=prior.load(PLAN/'all-tasks.json')
     fixture=prior.load(ROOT/'evaluation/expansion-v2/dataset.json')
     source_rows=prior.load(SOURCE/'questions.json')
@@ -159,10 +157,10 @@ def score(output):
     for task in tasks:
         response=next(r for r in responses if key(r)==key(task))
         source=sources[task['questionId']];q=qs[task['questionId']]
-        if response['candidateSha256']!=task['candidateSha256'] or response['modelVersion']!=llm.MODEL_RESPONSE or response['promptVersion']!=llm.PROMPT:
+        if response['candidateSha256']!=task['candidateSha256'] or response['modelVersion']!=llm.ARCHIVE_MODEL or response['promptVersion']!=llm.ARCHIVE_PROMPT:
             raise ValueError('Response binding mismatch')
         if response['status']=='success' and not task['skip']:
-            parsed=llm.parse(response['wireAttempts'][-1]['body'],task)
+            parsed=llm.parse(response['wireAttempts'][-1]['body'],task,llm.ARCHIVE_MODEL)
             if [{'entityId':i['candidateId'],'reason':i['reason'],'evidenceIds':i['evidenceIds']} for i in parsed]!=response['items']:raise ValueError('Raw mismatch')
             validated+=1
         if response['status']!='success':failures.append({'questionId':task['questionId'],'order':task['order'],'attempt':task['attempt'],'failure':response.get('failure')})
@@ -187,7 +185,7 @@ def score(output):
         reverse=next(r for r in group if r['order']=='reversed')['ranking']
         repeat=next(r for r in group if r['order']=='original' and r['attempt']==2)['ranking']
         agreement.append({'questionId':i,'sameOrderMatch':original==repeat,'reverseOrderMatch':original==reverse})
-    report={'version':manifest['version'],'scope':manifest['scope'],'newRequests':len(live),'reusedResponses':manifest['reused'],
+    report={'archivedReplay':True,'version':manifest['version'],'scope':manifest['scope'],'newRequests':len(live),'reusedResponses':manifest['reused'],
             'noInferenceConditions':manifest['noInference'],'wireAttempts':len(attempts),'parseRetries':sum(r.get('parseRetries',0) for r in live),
             'costUsd':str(cost),'inputTokens':sum(a['inputTokens'] for a in attempts),'cachedTokens':sum(a['cachedTokens'] for a in attempts),
             'outputTokens':sum(a['outputTokens'] for a in attempts),'validatedResponses':validated,'failures':failures,'productionApplied':False,

@@ -33,7 +33,7 @@ public partial class AiTests
             // A bad sibling must not discard a grounded candidate or trigger another provider call.
             content["items"]!.AsArray().Add(new JsonObject { ["raw"]="Azure",["normalizationCandidate"]=null,
                 ["evidenceId"]="not-sent",["quote"]="Azureで構築した。",["basis"]="experience" });
-            return Response(Foundry(content.ToJsonString()));
+            return Response(OpenAiReply(content.ToJsonString()));
         });
         using var service=Service(Config(),store,handler);
         var result=await service.ExtractSkillsAsync(Context() with { Evidence=unit.EvidenceRefs,PromptVersion=SpecificSkillRules.Version },text,default);
@@ -50,7 +50,7 @@ public partial class AiTests
     public async Task New_provider_contract_never_falls_back_to_role_only_output()
     {
         var store=new MemoryRecordStore();await DemoRecords.SeedAsync(store,"demo",default);
-        var handler=new Handler((_,_)=>Task.FromResult(Response(Foundry("{\"state\":\"extracted\",\"items\":[{\"raw\":\"C#\",\"normalizationCandidate\":null,\"evidenceId\":\"old\",\"quote\":\"C#\",\"participation\":\"performed\"}]}"))));
+        var handler=new Handler((_,_)=>Task.FromResult(Response(OpenAiReply("{\"state\":\"extracted\",\"items\":[{\"raw\":\"C#\",\"normalizationCandidate\":null,\"evidenceId\":\"old\",\"quote\":\"C#\",\"participation\":\"performed\"}]}"))));
         using var service=Service(Config(),store,handler);var result=await service.ExtractSkillsAsync(Context() with {PromptVersion=SpecificSkillRules.Version},"C#",default);
         Assert.Equal(AiStatus.Failed,result.Status);Assert.Equal(1,handler.Calls);
     }
@@ -77,7 +77,7 @@ public partial class AiTests
             Assert.Null(input["evidence"]);
             var content=new JsonObject { ["state"]="extracted",["items"]=new JsonArray(new JsonObject {
                 ["raw"]=raw,["normalizationCandidate"]=null,["evidenceId"]=wrongId?unit.EvidenceRefs[0].Id:"c0",["basis"]=basis,["contentKind"]="skill_statement" }) };
-            return Response(Foundry(content.ToJsonString()));
+            return Response(OpenAiReply(content.ToJsonString()));
         });
         using var service=Service(Config(),store,handler);
         var result=await service.ExtractSkillsAsync(Context() with{Evidence=unit.EvidenceRefs,PromptVersion=WorkbookRules.CellSkillPrompt},source,default);
@@ -96,7 +96,7 @@ public partial class AiTests
         span.Value["sourceCell"]=new JsonObject{["sheet"]="追加された任意シート",["address"]="Z123",["sheetState"]="hidden",["hiddenRow"]=false,["hiddenColumn"]=false};
         await store.CommitAsync(RecordPartition.Catalog("demo"),[RecordWrite.Replace(span.Value,span.ETag)],default);
         var handler=new Handler(async(req,ct)=>{
-            var body=JsonNode.Parse(await req.Content!.ReadAsStringAsync(ct))!;var state=body["state"]!;
+            var body=JsonNode.Parse(await req.Content!.ReadAsStringAsync(ct))!;body=JsonNode.Parse(body["messages"]![1]!["content"]!.GetValue<string>())!;var state=body["state"]!;
             Assert.Equal(text,state["text"]!.GetValue<string>());Assert.Null(state["evidence"]);
             Assert.Equal(text,state["cells"]!["c0"]!["text"]!.GetValue<string>());
             Assert.Equal("s0!Z123",state["cells"]!["c0"]!["at"]!.GetValue<string>());

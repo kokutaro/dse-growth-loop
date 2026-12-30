@@ -4,9 +4,9 @@
 
 ## 契約
 
-`taxonomy-v1` と `profile-v1` のJev Choiceは、機械設計・ソフトウェア開発・営業・製造・業務改善・不明という大分類の分布を維持する。Probability/Confidenceは経験年数・割合・熟練度に変換しない。`ProfileExtraction.DomainHints` は語による大分類のヒントであり具体スキル抽出ではない。旧 `Skills()` は既存fixture等の互換用ラッパーのみ。
+`taxonomy-v1` と `profile-v1` の OpenAI による Choice 分類は、機械設計・ソフトウェア開発・営業・製造・業務改善・不明という大分類の分布を維持する。Probability/Confidenceは経験年数・割合・熟練度に変換しない。`ProfileExtraction.DomainHints` は語による大分類のヒントであり具体スキル抽出ではない。旧 `Skills()` は既存fixture等の互換用ラッパーのみ。
 
-具体スキルは独立した `specific-skills-v1`。通常の `IConcreteSkillExtractor` → `AiService` → Foundry `extractSkills` strict JSON Schema → 根拠検証 → `ProfilePipeline` → experience/searchUnit/API/画面という経路を使う。評価だけの抽出特例は設けない。descriptionの原文保持や日付の機械処理は変更しない。
+具体スキルは独立した `specific-skills-v1`。通常の `IConcreteSkillExtractor` → `AiService` → OpenAI `extractSkills` strict JSON Schema → 根拠検証 → `ProfilePipeline` → experience/searchUnit/API/画面という経路を使う。評価だけの抽出特例は設けない。descriptionの原文保持や日付の機械処理は変更しない。
 
 |値|意味|
 |---|---|
@@ -23,7 +23,7 @@
 
 ## 根拠と変更処理
 
-Foundryへは権限確認済みの原文・根拠と対象の説明だけを渡す。正解や確認者メタデータは含めない。モデルID・prompt・taxonomy・dataVersion・入力hash・根拠ID・usage・request IDは既存AiRunへ `extractSkills` として保存し、既存の停止・dispatch・不明結果処理を通す。費用台帳やper-run予算承認ゲートの追加はない。
+OpenAI へは権限確認済みの原文・根拠と対象の説明だけを渡す。正解や確認者メタデータは含めない。モデルID・prompt・taxonomy・dataVersion・入力hash・根拠ID・usage・request IDは既存AiRunへ `extractSkills` として保存し、既存の停止・dispatch・不明結果処理を通す。費用台帳やper-run予算承認ゲートの追加はない。
 
 rawは引用の部分文字列、引用はそのevidenceIdの原文と完全一致する連続した完全な文（複数文可）または全文であることを確認する。肯定的な本人実施の記述がない語の断片、列見出し、技術名の羅列、相談・希望・否定・他人の記述を経験タグとして採用しない。`scoped-assertion-v2` は引用一致と経験成立を分けて判定する。技術動詞の列挙ではなく、文・対比節ごとの完結した過去／継続の叙述、主語、否定・条件・意図・伝聞のスコープを検査する。引用内の発言は本人の実施証明にしない。後続の撤回や本人の担当限定も確認する。現在の機械検証は限定的な日本語構文と一部英語に限る。省略、未対応の主語・否定・伝聞、複雑な連用節では誤採用・過剰保留が残り得る。これは全言語の意味判定を保証するものではなく、実AI精度の別検証が必要。
 
@@ -43,7 +43,7 @@ Excelは全シートの元セル本文・結合・出典を保持し、通常の
 
 `SearchUnit.skillIds` はdeprecatedの旧大分類キーワードID。読取互換性のみ維持し、新規profile投影では書かず、具体スキルへ自動コピーしない。既存のcategories・signals・termsだけのAPIリクエストはそのまま使用可能。新プロパティは任意・追加型だが、未知プロパティを拒否する旧クライアントは更新が必要。
 
-データベースやAzureの自動変更はない。公開前に、対応するAPI/Worker/画面を揃え、対象と費用を確認して既存人物のprojectionジョブを通常経路で再実行する。各fragmentにFoundry抽出が原則1回追加される。新しい版の投影がatomicに有効化されるまで旧分類・語検索は維持され、旧データが具体スキル検索へ勝手に現れることはない。インデックスポリシーを限定している環境では `specificSkills.searchTerms` の対象確認が必要（今回は設定変更なし）。
+データベースやAzureの自動変更はない。公開前に、対応するAPI/Worker/画面を揃え、対象と費用を確認して既存人物のprojectionジョブを通常経路で再実行する。各fragmentに OpenAI による抽出が原則1回追加される。新しい版の投影がatomicに有効化されるまで旧分類・語検索は維持され、旧データが具体スキル検索へ勝手に現れることはない。インデックスポリシーを限定している環境では `specificSkills.searchTerms` の対象確認が必要（今回は設定変更なし）。
 
 ## 評価版
 

@@ -11,6 +11,7 @@ public sealed record MutationResponse(int Status, JsonNode? Body, string? Locati
 public sealed record MutationPlan(RecordWrite[] Writes, string? ResultId, MutationResponse Response)
 {
     public RecordWrite[] ProjectionWrites{get;init;}=[];
+    internal bool ProfileUpdate { get; init; }
 }
 
 public sealed partial class IdempotencyExecutor(IPrimaryRepository repository, TimeProvider clock,IRecordStore? transactions=null)
@@ -48,7 +49,8 @@ public sealed partial class IdempotencyExecutor(IPrimaryRepository repository, T
         receipt["resultId"] = plan.ResultId;
         receipt["response"] = JsonSerializer.SerializeToNode(plan.Response, ProjectionRules.Json);
         try {
-            if(plan.ProjectionWrites.Length==0)await repository.CommitAsync(partition,[..plan.Writes,new(receipt,existing?.ETag)],ct);
+            if (plan.ProfileUpdate) await repository.CommitProfileAsync(partition,[..plan.Writes,new(receipt,existing?.ETag)],ct);
+            else if(plan.ProjectionWrites.Length==0)await repository.CommitAsync(partition,[..plan.Writes,new(receipt,existing?.ETag)],ct);
             else
             {
                 if(transactions is null||partition.Container!="catalog"||plan.ProjectionWrites.Any(w=>w.Value.Text("kind")!="searchUnit"||w.Value.Number("projectionVersion")<1||w.Value.Number("sourceVersion")<1||w.Value.Text("projectionState")!="ready"))throw new InvalidOperationException("Invalid atomic projection plan");
@@ -115,11 +117,12 @@ public sealed class ProfileService(IPrimaryRepository repository, AccessFence fe
                     Correct(updated, input.Action, actor, now);
                     List<RecordWrite> writes = [RecordWrite.Replace(updated, etag)];
                     var experienceBefore = new JsonArray();
+                    var activeIds = updated.Strings("experienceIds").ToHashSet(StringComparer.Ordinal);
                     foreach (var edit in input.ExperienceEdits)
                     {
                         var experience = await repository.ReadAsync(partition, edit.ExperienceId, token);
                         if (experience is null || experience.Value.Text("kind") != "experience" || experience.Value.Text("personId") != id ||
-                            !updated.Strings("experienceIds").Contains(edit.ExperienceId) || !AccessPolicy.CanRead(actor, experience.Value))
+                            !activeIds.Contains(edit.ExperienceId) || !AccessPolicy.CanRead(actor, experience.Value))
                             throw new DomainException(403, "FORBIDDEN");
                         experienceBefore.Add(experience.Value.Copy());
                         var value = experience.Value.Copy();
@@ -143,7 +146,7 @@ public sealed class ProfileService(IPrimaryRepository repository, AccessFence fe
                     var projectionJob = Jobs.Create(updated, "projection", now);
                     updated["projectionJobId"] = projectionJob.Text("id");
                     writes.Add(RecordWrite.Create(projectionJob));
-                    return new(writes.ToArray(), id, new(200, null, null, null));
+                    return new(writes.ToArray(), id, new(200, null, null, null)) { ProfileUpdate = true };
                 }, token);
         }, ct);
     }

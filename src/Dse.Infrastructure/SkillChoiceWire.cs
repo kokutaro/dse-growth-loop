@@ -8,7 +8,7 @@ namespace Dse.Infrastructure;
 // without filtering concepts or changing names/definitions/conditions/probability values.
 public static class SkillChoiceWire
 {
-    public const string Version="skill-choice-wire-v3";
+    public const string Version="skill-choice-wire-v4";
     public const int NumericBytes=32;
     public static Dictionary<string,string> IdMap(ChoiceQuestion question)
     {
@@ -65,11 +65,12 @@ public static class SkillChoiceWire
     // A shape estimate for the bounded response contract, using the exact wire IDs.
     // Numbers longer than NumericBytes are rejected by the decoder. Ordinary provider
     // byte/usage limits and the configured full token reservation still apply afterwards.
-    public static int OutputBound(AiModel model,ChoiceQuestion question)
+    public static int OutputBound(ChoiceQuestion question)
     {
         var number=JsonNode.Parse("0."+new string('1',NumericBytes-2))!;var probabilities=new JsonObject();var ids=IdMap(question).Keys.ToArray();
         foreach(var id in ids)probabilities[id]=number.DeepClone();
-        var response=new JsonObject{["model"]=model.ModelId,["answers"]=new JsonObject{[question.Id]=new JsonObject{["type"]="choice",["choice"]=ids.MaxBy(Encoding.UTF8.GetByteCount),["probabilities"]=probabilities,["confidence"]=number.DeepClone()}},["usage"]=new JsonObject{["input_tokens"]=long.MaxValue,["output_tokens"]=long.MaxValue}};
+        // The completion is the message content. OpenAI adds model and usage outside it.
+        var response=new JsonObject{["answers"]=new JsonObject{[question.Id]=new JsonObject{["type"]="choice",["choice"]=ids.MaxBy(Encoding.UTF8.GetByteCount),["probabilities"]=probabilities,["confidence"]=number.DeepClone()}}};
         return Encoding.UTF8.GetByteCount(SkillSemanticBudget.Serialize(response))+256;
     }
     internal static bool BoundedNumber(JsonNode? node)=>node is not null&&Encoding.UTF8.GetByteCount(node.ToJsonString())<=NumericBytes;

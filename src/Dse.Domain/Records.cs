@@ -94,10 +94,30 @@ public sealed class StoreConflictException(bool stale) : Exception(stale ? "STAL
 
 public static class BatchRules
 {
-    public static void Validate(RecordPartition partition, IReadOnlyList<RecordWrite> writes)
+    public const int MaxOperations = 100;
+    public const int MaxBytes = 2 * 1024 * 1024;
+    public static int EstimatedBytes(RecordWrite write) =>
+        System.Text.Encoding.UTF8.GetByteCount(write.Value.ToJsonString()) + 512;
+
+    public static void Validate(RecordPartition partition, IReadOnlyList<RecordWrite> writes) =>
+        Validate(partition, writes, singleBatch: true);
+
+    // A logical publication still has one partition and a single expected
+    // ETag for each distinct record. The adapter determines physical batching.
+    public static void ValidateProfile(RecordPartition partition, IReadOnlyList<RecordWrite> writes)
+    {
+        if (partition.Container != "catalog" ||
+            writes.Count(w => w.Value.Text("kind") is "person" or "departmentActivity") != 1 ||
+            writes.Any(w => w.Value.Text("kind") is not ("person" or "departmentActivity" or "experience" or
+                "classificationResult" or "documentFragment" or "searchUnit" or "document" or "job" or "audit" or "idempotency")))
+            throw new ArgumentException("Invalid profile publication");
+        Validate(partition, writes, singleBatch: false);
+    }
+
+    private static void Validate(RecordPartition partition, IReadOnlyList<RecordWrite> writes, bool singleBatch)
     {
         if (partition.Container is not ("catalog" or "conversations") || !RecordJson.IsId(partition.TenantId) ||
-            !RecordJson.IsId(partition.Key) || writes.Count is < 1 or > 100) throw new ArgumentException("Invalid batch");
+            !RecordJson.IsId(partition.Key) || writes.Count < 1 || singleBatch && writes.Count > MaxOperations) throw new ArgumentException("Invalid batch");
         HashSet<string> ids = [];
         var bytes = 0;
         foreach (var write in writes)
@@ -106,7 +126,7 @@ public static class BatchRules
             var kind = value.Text("kind");
             if (!RecordJson.IsId(value.Text("id")) || !ids.Add(value.Text("id")) || value.Text("tenantId") != partition.TenantId ||
                 value.Text("schemaVersion") != "1.0" ||
-                (!RecordJson.ContractKinds.ContainsKey(kind) && kind is not ("idempotency" or "audit" or "accessFence" or "sharedCommit" or "aiUsageDay" or "aiUsageWeek" or "aiUsageGate" or "aiReservation" or "aiExecution" or "aiResultReceipt" or "aiResultPayload")))
+                (!RecordJson.ContractKinds.ContainsKey(kind) && kind is not ("idempotency" or "audit" or "accessFence" or "sharedCommit" or "profileCommit" or "aiUsageDay" or "aiUsageWeek" or "aiUsageGate" or "aiReservation" or "aiExecution" or "aiResultReceipt" or "aiResultPayload")))
                 throw new ArgumentException("Invalid record");
             var actual = kind is "idempotency" or "audit" or "sharedCommit"
                 ? (value.Text("sessionId") == "" ? RecordPartition.Catalog(partition.TenantId) : RecordPartition.Conversation(partition.TenantId, value.Text("sessionId")))
@@ -114,8 +134,8 @@ public static class BatchRules
             if (actual != partition) throw new ArgumentException("Cross-partition batch");
             if (write.IfMatch is not null && (write.IfMatch.Length < 3 || !write.IfMatch.StartsWith('"') || !write.IfMatch.EndsWith('"')))
                 throw new ArgumentException("Strong ETag required");
-            bytes += System.Text.Encoding.UTF8.GetByteCount(value.ToJsonString()) + 512;
+            if (singleBatch) bytes += EstimatedBytes(write);
         }
-        if (bytes >= 2 * 1024 * 1024) throw new DomainException(413, "PAYLOAD_TOO_LARGE");
+        if (bytes >= MaxBytes) throw new DomainException(413, "PAYLOAD_TOO_LARGE");
     }
 }

@@ -28,8 +28,9 @@ public class SearchBoundaryIntegrationTests
         public string? InvalidOutput;
         public async Task<AiWireResponse> SendAsync(AiModel model, JsonObject body, int maxResponseBytes, CancellationToken ct)
         {
-            if (model.Provider == "Jev")
+            if (body["response_format"]!["json_schema"]!["name"]!.GetValue<string>() == "decide")
             {
+                body = JsonNode.Parse(body["messages"]![1]!["content"]!.GetValue<string>())!.AsObject();
                 ClassificationInputs.Add(body["state"]!.AsObject().Copy());
                 if (DuringClassification is not null) await DuringClassification();
                 var answers = new JsonObject();
@@ -40,21 +41,30 @@ public class SearchBoundaryIntegrationTests
                         var probabilities = new JsonObject();
                         foreach (var option in question.Value["criteria"]!.AsObject())
                             probabilities[option.Key] = option.Key == "operations" ? .6 : option.Key == "software" ? .4 : 0;
-                        answers[question.Key] = new JsonObject { ["type"] = "choice", ["choice"] = "operations",
-                            ["probabilities"] = probabilities, ["confidence"] = .9 };
+                        answers[question.Key] = new JsonObject
+                        {
+                            ["type"] = "choice",
+                            ["choice"] = "operations",
+                            ["probabilities"] = probabilities,
+                            ["confidence"] = .9
+                        };
                     }
                     else answers[question.Key] = new JsonObject { ["type"] = "noul", ["noul"] = question.Key == "handover" ? .9 : 0 };
                 }
-                return new(new JsonObject { ["model"] = model.ModelId, ["answers"] = answers }, new(20, 30, false), "dummy-classification-wire");
+                return new(OpenAiFixture.Reply(model, answers), new(20, 30, false), "dummy-classification-wire");
             }
             var input = JsonNode.Parse(body["messages"]![1]!["content"]!.GetValue<string>())!.AsObject();
             Inputs.Add(input.Copy());
             if (DuringSend is not null) await DuringSend();
-            var items = input["candidates"]!.AsArray().Select(candidate => new
+            var items = input["candidates"]!.AsArray().Select(candidate =>
             {
-                candidateId = InvalidOutput == "candidate" ? "invented-candidate" : candidate!["id"]!.GetValue<string>(),
-                reason = InvalidOutput == "quotation" ? "末尾の未送信情報" : candidate!["evidence"]![0]!["text"]!.GetValue<string>(),
-                evidenceIds = new[] { InvalidOutput == "evidence" ? "invented-evidence" : candidate!["evidence"]![0]!["id"]!.GetValue<string>() }
+                var item = new JsonObject
+                {
+                    ["candidateId"] = InvalidOutput == "candidate" ? "invented-candidate" : candidate!["id"]!.GetValue<string>(),
+                    ["evidenceIds"] = new JsonArray(InvalidOutput == "evidence" ? "invented-evidence" : candidate!["evidence"]![0]!["id"]!.GetValue<string>())
+                };
+                if (InvalidOutput == "quotation") item["reason"] = "末尾の未送信情報";
+                return item;
             }).ToArray();
             var response = JsonSerializer.SerializeToNode(new
             {
@@ -71,16 +81,24 @@ public class SearchBoundaryIntegrationTests
         // no external transport is constructed and this config is never persisted.
         // Satisfy offline Live configuration checks; injected stores/transports never use these references.
         ["Data:LocalPath"] = Path.Combine(Path.GetTempPath(), "dse-search-boundary-" + Guid.NewGuid().ToString("N")),
-        ["KeyVault:Uri"] = "https://dummy.vault.azure.net/", ["Jev:SecretVersion"] = new string('a', 32),
-        ["Data:Mode"] = "Demo", ["Ai:Mode"] = "Live", ["AiUsage:Stopped"] = "false", ["AiUsage:LiveOptIn"] = "true",
-        ["AiUsage:DailyTokenLimit"] = "300000", ["AiUsage:DailyCallLimit"] = "10", ["AiUsage:DailyEstimatedJpyLimit"] = "100",
-        ["AiUsage:UsdToJpy"] = "150", ["AiUsage:PriceVersion"] = "dummy-test-price", ["AiUsage:FxVersion"] = "dummy-test-fx",
-        ["AiUsage:MaxInputTokens"] = "16000", ["AiUsage:MaxOutputTokens"] = "3000", ["AiUsage:MaxAttempts"] = "1",
-        ["Jev:Model"] = "jev-1.13.0", ["Jev:InputUsdPerMillion"] = "0.042", ["Jev:OutputUsdPerMillion"] = "0", ["Jev:OutputLimit"] = "3000",
-        ["Foundry:Endpoint"] = "https://dummy.openai.azure.com/", ["Foundry:Deployment"] = "dummy",
-        ["Foundry:ModelId"] = "dummy-issue33-model", ["Foundry:ModelVersion"] = "dummy-v1",
-        ["Foundry:Region"] = "test", ["Foundry:Sku"] = "GlobalStandard",
-        ["Foundry:InputUsdPerMillion"] = "1", ["Foundry:OutputUsdPerMillion"] = "2", ["Foundry:OutputLimit"] = "3000"
+        ["Data:Mode"] = "Demo",
+        ["Ai:Mode"] = "Live",
+        ["AiUsage:Stopped"] = "false",
+        ["AiUsage:LiveOptIn"] = "true",
+        ["AiUsage:DailyTokenLimit"] = "300000",
+        ["AiUsage:DailyCallLimit"] = "10",
+        ["AiUsage:DailyEstimatedJpyLimit"] = "100",
+        ["AiUsage:UsdToJpy"] = "150",
+        ["AiUsage:PriceVersion"] = "dummy-test-price",
+        ["AiUsage:FxVersion"] = "dummy-test-fx",
+        ["AiUsage:MaxInputTokens"] = "16000",
+        ["AiUsage:MaxOutputTokens"] = "3000",
+        ["AiUsage:MaxAttempts"] = "1",
+        ["OpenAI:ModelId"] = OpenAiTestModels.Pinned,
+        ["OPENAI_API_KEY"] = "dummy-openai",
+        ["OpenAI:InputUsdPerMillion"] = "0.75",
+        ["OpenAI:OutputUsdPerMillion"] = "4.5",
+        ["OpenAI:OutputLimit"] = "3000"
     }).Build();
 
     private static async Task Change(MemoryRecordStore store, string id, Action<JsonObject> change)

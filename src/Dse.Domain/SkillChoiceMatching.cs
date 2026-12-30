@@ -14,7 +14,7 @@ public static class SkillChoiceMatching
     public const string QuestionId="skill_match";
     public const string None="none_of_the_above";
     public const string Uncertain="insufficient_evidence";
-    public const int MaxConcepts=253; // Provider limit 255 minus two explicit states.
+    public const int MaxConcepts=253; // Application limit 255 minus two explicit states.
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private static string? Shared(IEnumerable<string> values)=>values.GroupBy(x=>x,StringComparer.Ordinal)
         .OrderByDescending(g=>g.Count()).ThenBy(g=>g.Key,StringComparer.Ordinal).FirstOrDefault()?.Key;

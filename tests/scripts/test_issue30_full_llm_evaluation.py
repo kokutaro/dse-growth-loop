@@ -32,13 +32,15 @@ class FullLlmEvaluationTests(unittest.TestCase):
     def test_reuse_requires_exact_input_and_repeat_condition(self):
         task = {'id': 'q-original-1', 'questionId': 'q', 'order': 'original', 'attempt': 1,
                 'candidateSha256': 'current', 'input': {'question': '質問', 'candidates': []}}
-        body = {'model': llm.MODEL_RESPONSE, 'choices': [{'finish_reason': 'stop', 'message': {'content': '{"items":[]}'}}]}
+        body = {'model': llm.ARCHIVE_MODEL, 'choices': [{'finish_reason': 'stop', 'message': {'content': '{"items":[]}'}}]}
         response = {'questionId': 'q', 'order': 'original', 'attempt': 1, 'candidateSha256': 'old',
                     'status': 'success', 'items': [], 'wireAttempts': [{'body': body}]}
         sources = [('prior', [task], [response])]
         self.assertEqual('current', full.reusable(task, sources)['result']['candidateSha256'])
         self.assertIsNone(full.reusable({**task, 'input': {'question': '別の質問', 'candidates': []}}, sources))
         self.assertIsNone(full.reusable({**task, 'attempt': 2}, sources))
+        body['model'] = llm.MODEL_RESPONSE
+        self.assertRaises(ValueError, full.reusable, task, sources)
 
     def test_all_empty_precision_average_remains_null(self):
         self.assertIsNone(full.average([None, None]))

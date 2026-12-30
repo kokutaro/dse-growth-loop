@@ -31,6 +31,27 @@ def boolean(env, key, default):
     return value == 'true'
 
 
+def openai_secret_version(env):
+    """Azure Live 配置で必要な、秘密本文を含まない設定だけを確認する。"""
+    version = env.get("OpenAI__SecretVersion", "")
+    if not re.fullmatch("[0-9a-f]{32}", version):
+        raise ValueError("Live 配置には Key Vault の OpenAI__SecretVersion（32桁の小文字16進数）が必要です。")
+    model = env.get("OpenAI__ModelId", "")
+    if (not re.fullmatch(r"gpt-(?!gpt-)[a-z0-9.-]+-\d{4}-\d{2}-\d{2}", model)
+            or 'latest' in model or 'preview' in model):
+        raise ValueError("OpenAI__ModelId には日付付きのモデル ID が必要です。")
+    try:
+        date.fromisoformat(model[-10:])
+    except ValueError:
+        raise ValueError("OpenAI__ModelId の日付が不正です。") from None
+    for key in ('OpenAI__InputUsdPerMillion', 'OpenAI__OutputUsdPerMillion'):
+        if Decimal(decimal_value(env, key, '0')) <= 0:
+            raise ValueError(f"{key} には正の単価が必要です。")
+    if integer(env, 'OpenAI__OutputLimit', 4096, 1) < integer(env, 'AiUsage__MaxOutputTokens', 4096, 1, 8000):
+        raise ValueError("OpenAI__OutputLimit は AiUsage__MaxOutputTokens 以上にしてください。")
+    return version
+
+
 def parameters(env):
     budget = integer(env, 'APPROVED_MONTHLY_BUDGET_JPY', 0)
     emails = [s.strip() for s in env.get('AZURE_BUDGET_EMAILS', '').split(',') if s.strip()]
@@ -105,12 +126,9 @@ def parameters(env):
         runtime['AiUsage__' + name] = str(integer(env, 'AiUsage__' + name, default, 1, ceiling))
     if accounting == 'Disabled' and any(runtime['AiUsage__' + key] != '1' for key in ('MaxAttempts', 'MaxConcurrency')):
         raise ValueError('Disabled は MaxAttempts=1 / MaxConcurrency=1 が必要です。')
-    for provider in ('Foundry', 'Jev'):
-        runtime[provider + '__OutputLimit'] = str(integer(env, provider + '__OutputLimit', 4096, 1))
+    runtime['OpenAI__OutputLimit'] = str(integer(env, 'OpenAI__OutputLimit', 4096, 1))
     # 明示allowlist。キー本文やsmoke承認を通常配置へコピーしない。
-    for key in ('Foundry__ModelId', 'Foundry__ModelVersion', 'Foundry__Region', 'Foundry__Sku',
-                'Foundry__OutputLimit', 'Foundry__InputUsdPerMillion', 'Foundry__OutputUsdPerMillion',
-                'Jev__Model', 'Jev__SecretVersion', 'Jev__InputUsdPerMillion', 'Jev__OutputUsdPerMillion', 'Jev__OutputLimit'):
+    for key in ('OpenAI__ModelId', 'OpenAI__InputUsdPerMillion', 'OpenAI__OutputUsdPerMillion'):
         if env.get(key):
             runtime[key] = env[key]
     return {

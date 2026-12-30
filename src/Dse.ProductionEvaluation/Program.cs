@@ -25,6 +25,7 @@ var evaluationId = config["Validation:EvaluationId"] ?? run;
 var attempt = config.GetValue<int>("Validation:AttemptId", 1);
 if (attempt is < 1 or > 16) throw new ArgumentException("Invalid manual recovery attempt");
 var readOnlyExport = mode is "--regression-export" or "--report-export" or "--seed-status" or "--ledger-status" or "--weekly-budget-initialize";
+var sendsInference = mode is "--run" or "--resume" or "--seed" or "--resume-seed" or "--search" or "--regression";
 var regression = mode is "--regression" or "--regression-export";
 if (regression && (evaluationId == run || !RecordJson.IsId(evaluationId) || !evaluationId.StartsWith("issue30-hardening-")))
     throw new ArgumentException("Separate regression evaluation ID required");
@@ -53,16 +54,18 @@ config.AddInMemoryCollection(settings);
 var safePlan = new { RunId = run, Mode = mode, DatasetSha256 = Runner.Hash(datasetPath), DummyOnly = true, Scope = scope,
     EvaluationId = evaluationId, ObservedRegressionSet = regression, IndependentHoldout = !regression, Arms = arms,
     Questions = 24, Documents = 60, Rules = rules, LabelApprovalStatus = fixture.HumanReviewStatus, ExecutionEnabled = mode != "--prepare", ProfileFragments = true,
-    HttpAuthenticationTested = false, ExecutionScope = "Production Azure services via Managed Identity; public HTTP/JWT and cold scale-out are separate" };
+    AiModelId = JevEvaluation.OpenAiModel, HttpAuthenticationTested = false, ExecutionScope = "Azure storage via Managed Identity, OpenAI inference via server API key" };
 Console.WriteLine("INDEPENDENT_PLAN " + JsonSerializer.Serialize(safePlan, Runner.Json));
 if (mode == "--prepare") return;
 if (config["Validation:Approved"] != "true" || config["Data:Mode"] != "Azure" || config["Ai:Mode"] != "Live" ||
-    !readOnlyExport && (config["AiUsage:Stopped"] != "false" || config["AiUsage:LiveOptIn"] != "true") || string.IsNullOrWhiteSpace(config["AZURE_CLIENT_ID"]))
+    sendsInference && (config["AiUsage:Stopped"] != "false" || config["AiUsage:LiveOptIn"] != "true") || string.IsNullOrWhiteSpace(config["AZURE_CLIENT_ID"]))
     throw new ArgumentException("Explicit production validation opt-in required");
 var limits = AiLimits.Read(config);
-if (!readOnlyExport && (limits.Attempts != 1 || (!limits.Weekly && (limits.DailyCalls > 240 || limits.DailyCalls < 1)) || limits.DailyTokens > 4500000 ||
+if (sendsInference && (string.IsNullOrWhiteSpace(config["OPENAI_API_KEY"]) || limits.Attempts != 1 || (!limits.Weekly && (limits.DailyCalls > 240 || limits.DailyCalls < 1)) || limits.DailyTokens > 4500000 ||
     (!limits.Weekly && (limits.DailyJpy > 200 || limits.DailyJpy <= 0)) || (limits.Weekly && (limits.WeeklyCalls is < 1 or > 1680 || limits.WeeklyTotalJpy is <= 0 or > 2000 || limits.UsdToJpy != 162)) || limits.InputTokens > 16000 || limits.OutputTokens > 3000 ||
-    config["Foundry:Deployment"] != "dse-luna6-eval" || config["Jev:Model"] != "jev-1.13.0"))
+    !limits.AccountingEnabled || approval?.Text("aiModelId") != JevEvaluation.OpenAiModel ||
+    AiModel.Read(config, limits.OutputTokens) is not { ModelId: JevEvaluation.OpenAiModel,
+        InputUsdPerMillion: JevEvaluation.InputPrice, OutputUsdPerMillion: JevEvaluation.OutputPrice }))
     throw new ArgumentException("Frozen validation budget/model contract required");
 builder.Logging.SetMinimumLevel(LogLevel.Warning);
 builder.Services.AddCatalog(config, false); builder.Services.AddIngestion(config);
@@ -192,19 +195,8 @@ if (mode == "--export")
 }
 if (mode == "--diagnose")
 {
-    var credential = new ManagedIdentityCredential(ManagedIdentityId.FromUserAssignedClientId(config["AZURE_CLIENT_ID"]!));
-    var token = await credential.GetTokenAsync(new Azure.Core.TokenRequestContext(["https://vault.azure.net/.default"]), ct);
-    using var http = new HttpClient();
-    using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri(config["KeyVault:Uri"]!), $"secrets/{config["Jev:SecretName"]}/{config["Jev:SecretVersion"]}?api-version=2025-07-01"));
-    request.Headers.Authorization = new("Bearer", token.Token);
-    using var response = await http.SendAsync(request, ct);
-    Console.WriteLine("INDEPENDENT_DIAGNOSTIC " + JsonSerializer.Serialize(new { KeyVaultStatus = (int)response.StatusCode, InferenceSent = false }));
-    using var versionsRequest = new HttpRequestMessage(HttpMethod.Get, new Uri(new Uri(config["KeyVault:Uri"]!), $"secrets/{config["Jev:SecretName"]}/versions?api-version=2025-07-01"));
-    versionsRequest.Headers.Authorization = new("Bearer", token.Token);
-    using var versionsResponse = await http.SendAsync(versionsRequest, ct);
-    var metadata = JsonNode.Parse(await versionsResponse.Content.ReadAsStringAsync(ct));
-    Console.WriteLine("INDEPENDENT_DIAGNOSTIC_VERSIONS " + JsonSerializer.Serialize(new { Status = (int)versionsResponse.StatusCode,
-        Versions = metadata?["value"]?.AsArray().Select(v => new { Version = v?["id"]?.GetValue<string>().Split('/').Last(), Enabled = v?["attributes"]?["enabled"]?.GetValue<bool>(), Created = v?["attributes"]?["created"]?.GetValue<long>() }).ToArray() }));
+    Console.WriteLine("INDEPENDENT_DIAGNOSTIC " + JsonSerializer.Serialize(new {
+        OpenAiApiKeyConfigured = !string.IsNullOrWhiteSpace(config["OPENAI_API_KEY"]), InferenceSent = false }));
     await foreach (var blob in blobs.GetBlobContainerClient("extracted").GetBlobsAsync(Azure.Storage.Blobs.Models.BlobTraits.None, Azure.Storage.Blobs.Models.BlobStates.None, prefix, ct))
     {
         if (blob.Name.EndsWith("failure-run.json"))
@@ -413,8 +405,8 @@ try
 catch (Exception e)
 {
     await Save("failure-" + mode[2..] + (mode == "--resume-seed" ? "-" + attempt : "") + ".json", new { Stage = mode, ErrorType = e.GetType().Name, Code = e is DomainException d ? d.Code : null,
-        DataAlreadyWritten = true, AutomaticResend = false, Diagnostic = e is InvalidOperationException ? e.Message : null });
-    Console.WriteLine("INDEPENDENT_FAILED " + e.GetType().Name + (e is DomainException domainError ? ":" + domainError.Code : e is InvalidOperationException ? ":" + e.Message : ""));
+        DataAlreadyWritten = true, AutomaticResend = false });
+    Console.WriteLine("INDEPENDENT_FAILED " + e.GetType().Name + (e is DomainException domainError ? ":" + domainError.Code : ""));
     Environment.ExitCode = 1;
 }
 

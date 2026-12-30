@@ -3,7 +3,7 @@ namespace Dse.Evaluation;
 public sealed record Gate(string Status, string ApprovedBy, DateTimeOffset? FrozenAt,
     string DatasetSha256, string ReplaySha256, double? PrimaryRecallMinimum,
     double? StructuredAccuracyMinimum, double? WarmP95MsMaximum, double? ColdP95MsMaximum,
-    double? AiBudgetYenMaximum, string? ExperimentInputsSha256 = null, string? ComparisonsSha256 = null, string? JevPlanSha256 = null, string? SelectedSettingsSha256 = null)
+    double? AiBudgetYenMaximum, string? ExperimentInputsSha256 = null, string? ComparisonsSha256 = null, string? JevPlanSha256 = null, string? SelectedSettingsSha256 = null, string? OpenAiPlanSha256 = null)
 {
     public void Validate(string dataset, string replay, string reviewStatus)
     {
@@ -20,9 +20,9 @@ public sealed record Gate(string Status, string ApprovedBy, DateTimeOffset? Froz
             (comparisonsPath is not null && ComparisonsSha256 != Runner.Hash(comparisonsPath)))
             throw new ArgumentException("最終確認には実験入力・比較応答の承認済みhashが必要です。");
     }
-    public void ValidateJev(string planPath)
+    public void ValidateClassification(string planPath, bool openAi)
     {
-        if (JevPlanSha256 != Runner.Hash(planPath)) throw new ArgumentException("承認済みJEV送信計画のhashが必要です。");
+        if ((openAi ? OpenAiPlanSha256 : JevPlanSha256) != Runner.Hash(planPath)) throw new ArgumentException("承認済み分類計画のhashが必要です。");
     }
     public void ValidateSettings(string? settingsPath)
     {

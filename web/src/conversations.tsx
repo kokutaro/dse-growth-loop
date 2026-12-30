@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { HubConnectionBuilder, HttpTransportType, LogLevel } from "@microsoft/signalr";
 import { Knowledge } from "./knowledge";
 import { getToken, type AppConfig } from "./auth";
+import { DemoPersonOptions } from "./demo-person-options";
 import {apiFetch as fetch,workflowStorageKey} from './workflow-context';
 
 type Row = { id: string; etag: string; sessionId: string; title: string; summary: string; ownerId: string;
@@ -18,7 +19,7 @@ export function Conversations({ config, candidates, onKnowledgeChanged }: { onKn
     <p>参加を承諾した人だけが会話を閲覧できます。AI支援が停止中でも会話を続けられます。</p>
     {config.mode === "Demo" && <label>ローカルテスト主体
       <select value={person} onChange={e => setPerson(e.target.value)}>
-        {["01", "02", "03"].map(id => <option key={id} value={`demo-person-${id}`}>架空人物 {id}</option>)}
+        <DemoPersonOptions config={config} />
       </select>
     </label>}
     <Workspace key={person} config={config} person={person} candidates={candidates} onKnowledgeChanged={onKnowledgeChanged} />

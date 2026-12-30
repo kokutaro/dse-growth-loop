@@ -4,6 +4,7 @@ using Dse.Infrastructure;
 using Xunit;
 
 namespace Dse.Tests;
+
 public class AiWeeklyBudgetTests
 {
     private sealed class Clock : TimeProvider
@@ -12,8 +13,8 @@ public class AiWeeklyBudgetTests
         public override DateTimeOffset GetUtcNow() => Now;
     }
     private static AiLimits Limits => new(false, true, 4500000, 240, 200, 162, "price", "user-fixed-162", 16000, 3000, 1, 1, 60)
-        { Weekly = true, WeeklyCalls = 1680, WeeklyTotalJpy = 2000, InfrastructureReserveJpy = 1000, ExternalAiReserveJpy = 200 };
-    private static AiModel Model => new("Jev", "jev-1.13.0", "jev-1.13.0", "typesafe", "input-token", new Uri("https://api.typesafe.ai/v1/systemone"), "", .042m, 0, 3000);
+    { Weekly = true, WeeklyCalls = 1680, WeeklyTotalJpy = 2000, InfrastructureReserveJpy = 1000, ExternalAiReserveJpy = 200 };
+    private static AiModel Model => new("OpenAI", "gpt-6-luna", "gpt-6-luna", "global", "standard", AiModel.OpenAiEndpoint, .042m, 0, 3000);
     [Theory]
     [InlineData("2026-10-04T14:59:59Z", "ai-week-2026-09-28")]
     [InlineData("2026-10-04T15:00:00Z", "ai-week-2026-10-05")]
@@ -66,7 +67,8 @@ public class AiWeeklyBudgetTests
         await Assert.ThrowsAsync<AiException>(() => ledger.ReserveAsync("demo", "uninitialized", Model, Limits, 1000, 100, default));
         await Assert.ThrowsAsync<ArgumentException>(() => ledger.InitializeWeekAsync("demo", Limits, "approved", false, default));
         await ledger.InitializeWeekAsync("demo", Limits with { Stopped = true }, "approved", true, default);
-        var outcomes = await Task.WhenAll(Enumerable.Range(0, 8).Select(async i => {
+        var outcomes = await Task.WhenAll(Enumerable.Range(0, 8).Select(async i =>
+        {
             try { await ledger.ReserveAsync("demo", "race-" + i, Model, Limits with { WeeklyCalls = 1, Concurrency = 8 }, 1000, 100, default); return true; }
             catch (AiException e) { Assert.Equal(AiFailure.Budget, e.Failure); return false; }
         }));

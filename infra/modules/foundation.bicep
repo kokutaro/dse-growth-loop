@@ -1,10 +1,4 @@
 param location string
-param foundryLocation string
-param modelName string
-param modelVersion string
-param modelDeploymentName string
-param modelSku string
-param modelCapacity int
 param approvedMonthlyBudgetJpy int
 param budgetEmails array
 param budgetStartDate string
@@ -149,30 +143,6 @@ resource vault 'Microsoft.KeyVault/vaults@2024-11-01' = {
     accessPolicies: []
   }
 }
-resource foundry 'Microsoft.CognitiveServices/accounts@2025-06-01' = {
-  name: 'dse-foundry-${suffix}'
-  location: foundryLocation
-  tags: tags
-  kind: 'AIServices'
-  sku: { name: 'S0' }
-  identity: { type: 'SystemAssigned' }
-  properties: { customSubDomainName: 'dse-foundry-${suffix}', allowProjectManagement: true, disableLocalAuth: true, publicNetworkAccess: 'Enabled' }
-}
-resource project 'Microsoft.CognitiveServices/accounts/projects@2025-06-01' = {
-  parent: foundry
-  name: 'dse-growth-loop'
-  location: foundryLocation
-  identity: { type: 'SystemAssigned' }
-  properties: { displayName: 'DSE Growth Loop', description: 'ダミーデータによる検索検証' }
-}
-resource model 'Microsoft.CognitiveServices/accounts/deployments@2025-06-01' = if (!empty(modelDeploymentName)) {
-  parent: foundry
-  // Foundry rejects concurrent project/deployment writes on the same account.
-  dependsOn: [project]
-  name: modelDeploymentName
-  sku: { name: modelSku, capacity: modelCapacity }
-  properties: { model: { format: 'OpenAI', name: modelName, version: modelVersion }, versionUpgradeOption: 'NoAutoUpgrade' }
-}
 resource identities 'Microsoft.ManagedIdentity/userAssignedIdentities@2024-11-30' = [for name in ['api', 'worker']: {
   name: 'dse-${name}-identity'
   location: location
@@ -225,11 +195,6 @@ resource vaultRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for 
   scope: vault
   properties: { principalId: identities[i].properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4633458b-17de-408a-b874-0445c86b69e6') }
 }]
-resource foundryRoles 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (name, i) in ['api', 'worker']: {
-  name: guid(foundry.id, identities[i].id, 'inference')
-  scope: foundry
-  properties: { principalId: identities[i].properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '5e0bd9bd-7b93-4f28-af87-19fc36ad61bd') }
-}]
 
 output environmentId string = environment.id
 output registryName string = registry.name
@@ -240,5 +205,4 @@ output workerClientId string = identities[1].properties.clientId
 output cosmosEndpoint string = cosmos.properties.documentEndpoint
 output storageName string = storage.name
 output keyVaultUri string = vault.properties.vaultUri
-output foundryEndpoint string = 'https://${foundry.name}.openai.azure.com/'
 output applicationInsightsConnectionString string = insights.properties.ConnectionString

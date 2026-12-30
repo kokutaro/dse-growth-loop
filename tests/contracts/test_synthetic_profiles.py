@@ -9,7 +9,13 @@ class SyntheticProfiles(unittest.TestCase):
  def test_generated_flow_contracts(self):
   schema=json.loads((ROOT/'docs/specs/contracts.schema.json').read_text())
   rows=json.loads((ROOT/'tests/Dse.Tests/TestResults/synthetic-test-contract.json').read_text())
-  self.assertTrue(any(r['schema']=='SyntheticImportBudget' for r in rows))
+  budgets=[r['value']['configuration'] for r in rows if r['schema']=='SyntheticImportBudget']
+  self.assertIn({'mode':'Mock'},budgets)
+  live=next(b for b in budgets if b.get('budgetVersion')=='workbook-import-v3')
+  validator=Draft202012Validator(schema['$defs']['SyntheticImportBudget']['properties']['configuration'])
+  self.assertEqual('OpenAI',live['openai']['provider'])
+  for override in ({'deployment':'legacy'},{'apiKey':'must-never-persist'},{'endpoint':'https://example.invalid/'}):
+   self.assertFalse(validator.is_valid({**live,'openai':{**live['openai'],**override}}))
   for r in rows:
    with self.subTest(schema=r['schema'],id=r['value']['id']):
     Draft202012Validator({'$ref':'#/$defs/'+r['schema'],'$defs':schema['$defs']},format_checker=FormatChecker()).validate(r['value'])

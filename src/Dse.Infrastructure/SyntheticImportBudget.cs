@@ -22,19 +22,18 @@ public static class SyntheticImportBudget
         if(config is null || config["Ai:Mode"]=="Mock")return new(){["mode"]="Mock"};
         var limits=AiLimits.Read(config);
         if(limits.Attempts!=1)throw new DomainException(409,"TEST_SINGLE_ATTEMPT_REQUIRED");
-        var foundry=AiModel.Read(config,"Foundry",limits.OutputTokens);var jev=AiModel.Read(config,"Jev",limits.OutputTokens);
-        // Pin provider/version/rates and call bounds, without storing credentials.
-        return new(){["budgetVersion"]="workbook-import-v2",["inputTokens"]=limits.InputTokens,["outputTokens"]=limits.OutputTokens,
-            ["foundry"]=JsonSerializer.SerializeToNode(foundry,ProjectionRules.Json),["jev"]=JsonSerializer.SerializeToNode(jev,ProjectionRules.Json),
-            ["maximumUsd"]=(4m*(limits.InputTokens*foundry.InputUsdPerMillion+limits.OutputTokens*foundry.OutputUsdPerMillion)+
-                3m*(limits.InputTokens*jev.InputUsdPerMillion+limits.OutputTokens*jev.OutputUsdPerMillion))/1000000m};
+        var model = AiModel.Read(config, limits.OutputTokens);
+        // One workbook structure, up to three skill extractions and three classifications.
+        return new(){["budgetVersion"]="workbook-import-v3",["inputTokens"]=limits.InputTokens,["outputTokens"]=limits.OutputTokens,
+            ["openai"]=JsonSerializer.SerializeToNode(model,ProjectionRules.Json),
+            ["maximumUsd"]=7m*(limits.InputTokens*model.InputUsdPerMillion+limits.OutputTokens*model.OutputUsdPerMillion)/1000000m};
     }
     public static JsonObject Describe(IConfiguration config)
     {
         try
         {
             var snapshot=Snapshot(config);
-            return new(){["maxCalls"]=7,["foundryCalls"]=4,["jevCalls"]=3,["structureCalls"]=1,["maximumSections"]=3,["maximumProjects"]=2,["mode"]=config["Ai:Mode"],
+            return new(){["maxCalls"]=7,["skillExtractionCalls"]=3,["classificationCalls"]=3,["structureCalls"]=1,["maximumSections"]=3,["maximumProjects"]=2,["mode"]=config["Ai:Mode"],
                 ["inputTokensPerCall"]=snapshot["inputTokens"]?.DeepClone(),["outputTokensPerCall"]=snapshot["outputTokens"]?.DeepClone(),
                 ["maximumUsd"]=snapshot["maximumUsd"]?.DeepClone(),["billingVerified"]=false};
         }

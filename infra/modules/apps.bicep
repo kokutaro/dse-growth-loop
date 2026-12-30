@@ -8,7 +8,7 @@ param workerClientId string
 param cosmosEndpoint string
 param storageName string
 param keyVaultUri string
-param foundryEndpoint string
+param openAiSecretVersion string
 param applicationInsightsConnectionString string
 param imageTag string
 @minLength(36)
@@ -18,7 +18,6 @@ param entraClientId string
 @minLength(1)
 @maxLength(1)
 param allowedObjectIds array
-param modelDeploymentName string
 // Queue消費Workerは明示opt-in。実Azure起動停止検証は #9。
 param deployIngestionWorker bool = false
 param deployBusinessAnalysisJob bool = false
@@ -31,18 +30,23 @@ var commonEnv = [
   { name: 'Cosmos__Database', value: 'dse-growth-loop' }
   { name: 'Storage__BlobEndpoint', value: 'https://${storageName}.blob.${environment().suffixes.storage}/' }
   { name: 'Storage__QueueEndpoint', value: 'https://${storageName}.queue.${environment().suffixes.storage}/' }
-  { name: 'KeyVault__Uri', value: keyVaultUri }
-  { name: 'Foundry__Endpoint', value: foundryEndpoint }
-  { name: 'Foundry__Deployment', value: modelDeploymentName }
-  { name: 'Jev__Endpoint', value: 'https://api.typesafe.ai/v1/systemone' }
-  { name: 'Jev__SecretName', value: 'jev-api-key' }
   { name: 'Auth__TenantId', value: entraTenantId }
   { name: 'Telemetry__SamplingPercentage', value: string(telemetrySamplingPercentage) }
   { name: 'APPLICATIONINSIGHTS_CONNECTION_STRING', value: applicationInsightsConnectionString }
 ]
 var allowedEnv = [for (id, i) in allowedObjectIds: { name: 'Auth__AllowedObjectIds__${i}', value: id }]
+// API と推論を行う Worker のみ。seed にキーを渡さない。
+var useOpenAi = !empty(openAiSecretVersion)
+var openAiSecret = {
+  name: 'openai-api-key'
+  keyVaultUrl: uri(keyVaultUri, 'secrets/openai-api-key/${openAiSecretVersion}')
+}
+var openAiEnv = useOpenAi ? [{ name: 'OPENAI_API_KEY', secretRef: openAiSecret.name }] : []
+var workerSecrets = useOpenAi ? [union(openAiSecret, { identity: workerIdentityId })] : []
 var appEnv = concat(commonEnv, runtimeSettings)
-var workerEnv = concat(appEnv, [{ name: 'AZURE_CLIENT_ID', value: workerClientId }])
+var seedEnv = concat(appEnv, [{ name: 'AZURE_CLIENT_ID', value: workerClientId }])
+var workerEnv = concat(seedEnv, openAiEnv)
+
 resource api 'Microsoft.App/containerApps@2025-07-01' = {
   name: 'dse-api'
   location: location
@@ -52,6 +56,7 @@ resource api 'Microsoft.App/containerApps@2025-07-01' = {
     workloadProfileName: 'Consumption'
     configuration: {
       activeRevisionsMode: 'Single'
+      secrets: useOpenAi ? [union(openAiSecret, { identity: apiIdentityId })] : []
       ingress: { external: true, targetPort: 8080, transport: 'auto', allowInsecure: false }
       registries: [{ server: '${registryName}.azurecr.io', identity: apiIdentityId }]
     }
@@ -60,7 +65,7 @@ resource api 'Microsoft.App/containerApps@2025-07-01' = {
         name: 'api'
         image: '${registryName}.azurecr.io/dse-api:${imageTag}'
         resources: { cpu: json('0.5'), memory: '1Gi' }
-        env: concat(appEnv, [
+        env: concat(appEnv, openAiEnv, [
           { name: 'AZURE_CLIENT_ID', value: apiClientId }
           { name: 'Auth__ClientId', value: entraClientId }
         ], allowedEnv)
@@ -86,7 +91,11 @@ resource worker 'Microsoft.App/containerApps@2025-07-01' = if (deployIngestionWo
   properties: {
     managedEnvironmentId: environmentId
     workloadProfileName: 'Consumption'
-    configuration: { activeRevisionsMode: 'Single', registries: [{ server: '${registryName}.azurecr.io', identity: workerIdentityId }] }
+    configuration: {
+      activeRevisionsMode: 'Single'
+      secrets: workerSecrets
+      registries: [{ server: '${registryName}.azurecr.io', identity: workerIdentityId }]
+    }
     template: {
       containers: [{ name: 'worker', image: '${registryName}.azurecr.io/dse-worker:${imageTag}', resources: { cpu: json('0.25'), memory: '0.5Gi' }, env: workerEnv }]
       scale: {
@@ -122,7 +131,7 @@ resource seed 'Microsoft.App/jobs@2025-07-01' = {
       registries: [{ server: '${registryName}.azurecr.io', identity: workerIdentityId }]
     }
     template: {
-      containers: [{ name: 'seed', image: '${registryName}.azurecr.io/dse-worker:${imageTag}', args: ['--seed-demo'], resources: { cpu: json('0.25'), memory: '0.5Gi' }, env: workerEnv }]
+      containers: [{ name: 'seed', image: '${registryName}.azurecr.io/dse-worker:${imageTag}', args: ['--seed-demo'], resources: { cpu: json('0.25'), memory: '0.5Gi' }, env: seedEnv }]
     }
   }
 }
@@ -137,6 +146,7 @@ resource businessAnalysis 'Microsoft.App/jobs@2025-07-01' = if (deployBusinessAn
     workloadProfileName: 'Consumption'
     configuration: {
       triggerType: 'Manual'
+      secrets: workerSecrets
       replicaTimeout: 180
       replicaRetryLimit: 0
       manualTriggerConfig: { parallelism: 1, replicaCompletionCount: 1 }

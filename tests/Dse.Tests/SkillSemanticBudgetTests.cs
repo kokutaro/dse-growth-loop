@@ -53,7 +53,8 @@ public sealed class SkillSemanticBudgetTests
         var item=candidate.Value["item"]!.Deserialize<SpecificSkill>(J)!;var element=candidate.Value["element"]!.Deserialize<SkillElement>(J)!;
         var all=SkillChoiceMatching.Applicable(new(1,dictionary["concepts"]!.Deserialize<SkillConcept[]>(J)!),["demo"],["demo"]);var q=SkillChoiceMatching.Question(all);
         var input=new JsonObject{["text"]=SkillChoiceMatching.Input(item,element,all),["evidence"]=new JsonArray(new JsonObject{["id"]=item.EvidenceId,["documentVersionId"]="ver-"+item.EvidenceId[3..],["sourceVersion"]=1,["text"]=item.Quote}),["candidates"]=new JsonArray()};
-        return new(){["model"]="jev-1.13.0",["state"]=SkillChoiceWire.Prepare(SkillSemanticBudget.Prepare(input,[new(item.EvidenceId,"ver-"+item.EvidenceId[3..],1)]),q),["questions"]=new JsonObject{[q.Id]=new JsonObject{["type"]="choice",["instructions"]=q.Instructions,["criteria"]=N(SkillChoiceWire.Options(q))}}};
+        var packed = SkillChoiceWire.Prepare(SkillSemanticBudget.Prepare(input,[new(item.EvidenceId,"ver-"+item.EvidenceId[3..],1)]),q);
+        return AiCodecs.DecisionRequest(AiModel.Read(SkillSemanticTestRuntime.Config(),2000), packed, [q], [], 2000);
     }
     [Fact]
     public async Task Generated_large_inputs_keep_lossless_compaction_and_new_choice_sends_all_concepts_once()
@@ -66,9 +67,9 @@ public sealed class SkillSemanticBudgetTests
             var legacyCompact=Encoding.UTF8.GetByteCount(SkillSemanticBudget.Serialize(old))+256;Assert.True(legacyCompact<8000);
             var config=SkillSemanticTestRuntime.Config();config["AiUsage:MaxInputTokens"]="8000";var wire=new SkillSemanticTestRuntime.Wire();using var ai=SkillSemanticTestRuntime.Ai(f,config,wire);var service=new SkillDictionaryService(f.Repo,f.Fence,new(f.Repo,TimeProvider.System),TimeProvider.System,()=>ai);
             var key=Key();var result=await Suggest(service,c,d,key);Assert.NotEqual("AI_INPUTLIMIT",result.Text("reason"));Assert.Equal(1,wire.Calls);
-            var body=ChoiceBody(c,d);Assert.True(JsonNode.DeepEquals(body,wire.Last));Assert.Single(wire.Last!["questions"]!.AsObject());Assert.Equal(d["concepts"]!.AsArray().Count+2,wire.Last["questions"]![SkillChoiceMatching.QuestionId]!["criteria"]!.AsObject().Count);
+            var body=ChoiceBody(c,d);Assert.True(JsonNode.DeepEquals(body,wire.Request));Assert.Single(wire.Last!["questions"]!.AsObject());Assert.Equal(d["concepts"]!.AsArray().Count+2,wire.Last["questions"]![SkillChoiceMatching.QuestionId]!["criteria"]!.AsObject().Count);
             await Suggest(service,c,d,key);await Suggest(service,c,d);Assert.Equal(1,wire.Calls);
-            var after=Encoding.UTF8.GetByteCount(SkillSemanticBudget.Serialize(wire.Last))+256;Assert.InRange(after,1,8000);var run=(await f.Repo.ReadAsync(RecordPartition.Catalog("demo"),result.Text("aiRunId"),default))!.Value;Assert.Equal(after,run["trace"]!["inputByteBound"]!.GetValue<int>());
+            var after=Encoding.UTF8.GetByteCount(SkillSemanticBudget.Serialize(wire.Request!))+256;Assert.InRange(after,1,8000);var run=(await f.Repo.ReadAsync(RecordPartition.Catalog("demo"),result.Text("aiRunId"),default))!.Value;Assert.Equal(after,run["trace"]!["inputByteBound"]!.GetValue<int>());
             measurements.Add(new JsonObject{["id"]=row["case"]!["id"]!.DeepClone(),["originalNoulByteBound"]=before,["losslessNoulByteBound"]=legacyCompact,["choiceByteBound"]=after,["externalApiCalls"]=0});
         }
         var output=Environment.GetEnvironmentVariable("SKILL_INPUT_BUDGET_RESULT");if(output is not null)await File.WriteAllTextAsync(output,measurements.ToJsonString(new(){WriteIndented=true}));

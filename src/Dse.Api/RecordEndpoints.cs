@@ -7,8 +7,8 @@ public static class RecordEndpoints
     public static ActorAccess Actor(HttpContext context) => (ActorAccess)context.Items[typeof(ActorAccess)]!;
     public static void MapRecords(this RouteGroupBuilder api, bool demo = false)
     {
-        api.MapGet("/people/{id}", (string id, HttpContext context, IPrimaryRepository repository, AccessFence fence, CancellationToken ct) =>
-            new FencedResult(fence, Actor(context).TenantId, async token =>
+        api.MapGet("/people/{id}", (string id, HttpContext context, AccessFence fence, CancellationToken ct) =>
+            new ReadOnlyFencedResult(fence, Actor(context).TenantId, async (repository, token) =>
             {
                 var record = await Read(repository, Actor(context), "person", id, token, !demo);
                 context.Response.Headers.ETag = record.ETag;
@@ -24,30 +24,35 @@ public static class RecordEndpoints
             return Results.Json(result.Body, statusCode: result.Status);
         });
         api.MapGet("/people/{id}/experiences", (string id, int? pageSize, string? continuationToken, HttpContext context,
-            IPrimaryRepository repository, AccessFence fence, PageTokens cursors, CancellationToken ct) =>
-            new FencedResult(fence, Actor(context).TenantId, async token =>
+            AccessFence fence, PageTokens cursors, CancellationToken ct) =>
+            new ReadOnlyFencedResult(fence, Actor(context).TenantId, async (repository, token) =>
             {
                 var actor = Actor(context);
                 var person = await Read(repository, actor, "person", id, token, !demo);
-                if(SyntheticTestAccess.IsTest(person.Value))
-                    await SyntheticTestAccess.RequireAsync(repository,actor,id,token);
+                var synthetic = SyntheticTestAccess.IsTest(person.Value);
+                if (synthetic) await SyntheticTestAccess.RequireAsync(repository, actor, id, token);
                 else AccessPolicy.RequireSelf(actor, person.Value);
+                // Regular document revisions retain historical rows. Only the current
+                // profile's experience IDs are editable or eligible for confirmation.
+                var currentIds = synthetic ? null : person.Value.Strings("experienceIds").ToHashSet(StringComparer.Ordinal);
                 var filter = $"experience:{id}:id:{pageSize ?? 20}";
                 var page = await repository.QueryAsync(RecordPartition.Catalog(actor.TenantId), "experience", "personId", id,
                     pageSize ?? 20, cursors.Decode(actor, filter, continuationToken), token);
-                return Results.Ok(new { items = page.Items.Where(x => AccessPolicy.CanRead(actor, x.Value) && x.Value.Text("generationSupersededBy")=="").Select(x => x.Value),
+                var items = page.Items.Where(x => AccessPolicy.CanRead(actor, x.Value) &&
+                    x.Value.Text("generationSupersededBy") == "" && (currentIds is null || currentIds.Contains(x.Value.Text("id"))));
+                return Results.Ok(new { items = items.Select(x => x.Value),
                     continuationToken = cursors.Encode(actor, filter, page.ContinuationToken) });
             }, ct));
-        api.MapGet("/documents/{id}", (string id, HttpContext context, IPrimaryRepository repository, AccessFence fence, CancellationToken ct) =>
-            new FencedResult(fence, Actor(context).TenantId, async token =>
+        api.MapGet("/documents/{id}", (string id, HttpContext context, AccessFence fence, CancellationToken ct) =>
+            new ReadOnlyFencedResult(fence, Actor(context).TenantId, async (repository, token) =>
             {
                 var record = await Read(repository, Actor(context), "document", id, token, !demo);
                 context.Response.Headers.ETag = record.ETag;
                 return Results.Ok(record.Value);
             }, ct));
         api.MapGet("/documents/{id}/evidence", (string id, int? pageSize, string? continuationToken, HttpContext context,
-            IPrimaryRepository repository, SourceGuard guard, AccessFence fence, PageTokens cursors, CancellationToken ct) =>
-            new FencedResult(fence, Actor(context).TenantId, async token =>
+            IConfiguration config, AccessFence fence, PageTokens cursors, CancellationToken ct) =>
+            new ReadOnlyFencedResult(fence, Actor(context).TenantId, async (repository, token) =>
             {
                 var actor = Actor(context);
                 var document = (await Read(repository, actor, "document", id, token, !demo)).Value;
@@ -55,6 +60,7 @@ public static class RecordEndpoints
                 var filter = $"evidence:{id}:{document.Number("activeVersion")}:id:{pageSize ?? 20}";
                 var page = await repository.QueryAsync(RecordPartition.Catalog(actor.TenantId), "evidenceSpan", "documentId", id,
                     pageSize ?? 20, cursors.Decode(actor, filter, continuationToken), token);
+                var guard = new SourceGuard(repository, config);
                 List<JsonObject> items = [];
                 foreach (var row in page.Items)
                 {
@@ -63,8 +69,8 @@ public static class RecordEndpoints
                 }
                 return Results.Ok(new { items, continuationToken = cursors.Encode(actor, filter, page.ContinuationToken) });
             }, ct));
-        api.MapGet("/documents/{id}/pipeline", (string id, HttpContext context, IPrimaryRepository repository, AccessFence fence, CancellationToken ct) =>
-            new FencedResult(fence, Actor(context).TenantId, async token =>
+        api.MapGet("/documents/{id}/pipeline", (string id, HttpContext context, AccessFence fence, CancellationToken ct) =>
+            new ReadOnlyFencedResult(fence, Actor(context).TenantId, async (repository, token) =>
             {
                 var actor = Actor(context);
                 var doc = await Read(repository, actor, "document", id, token, !demo);
@@ -75,16 +81,13 @@ public static class RecordEndpoints
                 var runs = job is null ? null : await repository.QueryAsync(partition, "aiRun", "jobId", jobId, 100, null, token);
                 return Results.Ok(new { runs = runs?.Items.Select(r => r.Value), moreRuns = runs?.ContinuationToken is not null,
                     extractionState = doc.Value.Text("extractionState"), aiState = doc.Value.Text("aiState"),
-                    workbookCapture = doc.Value["workbookCapture"] is JsonObject capture ? new JsonObject {
-                        ["version"] = capture["version"]?.DeepClone(), ["sheets"] = capture["sheets"]?.DeepClone(),
-                        ["cellCount"] = capture["cellCount"]?.DeepClone(), ["spanCount"] = capture["spanCount"]?.DeepClone(),
-                        ["warnings"] = capture["warnings"]?.DeepClone() } : null,
+                    workbookCapture = await WorkbookProgressAsync(repository, partition, doc.Value, runs, token),
                     processingMode = doc.Value.Text("processingMode"), sourceVersion = doc.Value.Number("sourceVersion"),
                     generation = doc.Value.Text("generationParentId")=="" ? null : new JsonObject { ["id"]=doc.Value.Text("id"),["parentDocumentId"]=doc.Value.Text("generationParentId"),["state"]=doc.Value.Text("generationState"),["failure"]=doc.Value["generationFailure"]?.DeepClone(),["estimate"]=doc.Value["generationEstimate"]?.DeepClone() },
                     resultId = doc.Value.Text("profileResultId"), job = job?.Value });
             }, ct));
-        api.MapGet("/jobs/{id}", (string id, string? sessionId, HttpContext context, IPrimaryRepository repository, AccessFence fence, CancellationToken ct) =>
-            new FencedResult(fence, Actor(context).TenantId, async token =>
+        api.MapGet("/jobs/{id}", (string id, string? sessionId, HttpContext context, AccessFence fence, CancellationToken ct) =>
+            new ReadOnlyFencedResult(fence, Actor(context).TenantId, async (repository, token) =>
             {
                 var actor = Actor(context);
                 // Production employees use opaque workspace routes for shared activity.
@@ -101,6 +104,42 @@ public static class RecordEndpoints
                 // Operational metadata can identify its owner; production access is self/operator only.
                 return Results.Ok(job.Value);
             }, ct));
+    }
+    private static async Task<JsonObject?> WorkbookProgressAsync(IPrimaryRepository repository, RecordPartition partition,
+        JsonObject document, RecordPage? runs, CancellationToken ct)
+    {
+        if (document["workbookCapture"] is not JsonObject capture) return null;
+        var complete = document.Text("aiState") == "complete";
+        var processed = complete && document["workbookStructure"]?["sections"] is JsonArray sections
+            ? sections.Sum(s => s!["evidenceIds"]!.AsArray().Count) : 0;
+        var structured = processed;
+        if (!complete && runs is not null)
+        {
+            // The diagnostic list exposes one page. Progress includes every page of
+            // this job, counting a retried cell only once and excluding later stages.
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            var page = runs;
+            while (true)
+            {
+                foreach (var row in page.Items)
+                    if (row.Value.Text("operation") == "structureWorkbook" && row.Value.Text("status") == "succeeded" &&
+                        row.Value["trace"] is JsonObject trace)
+                        ids.UnionWith(trace.Strings("evidenceIds"));
+                if (page.ContinuationToken is not { } cursor) break;
+                page = await repository.QueryAsync(partition, "aiRun", "jobId", document.Text("enrichmentJobId"), 100, cursor, ct);
+            }
+            structured = ids.Count;
+        }
+        return new JsonObject
+        {
+            ["version"] = capture["version"]?.DeepClone(), ["sheets"] = capture["sheets"]?.DeepClone(),
+            ["cellCount"] = capture["cellCount"]?.DeepClone(), ["spanCount"] = capture["spanCount"]?.DeepClone(),
+            ["maxEvidence"] = WorkbookRules.MaxEvidence, ["structuredEvidenceCount"] = structured,
+            ["processedEvidenceCount"] = processed,
+            ["batchCount"] = complete
+                ? document["workbookStructureRunIds"]?.AsArray().Count ?? (document.Text("workbookStructureRunId") != "" ? 1 : 0) : 0,
+            ["warnings"] = capture["warnings"]?.DeepClone()
+        };
     }
     private static async Task<StoredRecord> Read(IPrimaryRepository repository, ActorAccess actor, string kind, string id, CancellationToken ct, bool selfOnly = false)
     {

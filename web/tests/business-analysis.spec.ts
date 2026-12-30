@@ -1,5 +1,29 @@
 import { test, expect } from '@playwright/test';
 
+test('OpenAI の送信と課金を事前に案内し、利用制限時には再送しない', async ({ page }) => {
+  let submitted = 0;
+  await page.route('**/api/v1/business-analysis/capabilities', async route => {
+    const capabilities = await (await route.fetch()).json();
+    await route.fulfill({ json: { ...capabilities, mode: 'live', configVersion: 'business-analysis-live-v1', enabled: true } });
+  });
+  await page.route('**/api/v1/business-analysis', async route => {
+    submitted++;
+    const request = route.request().postDataJSON();
+    expect(request.configVersion).toBe('business-analysis-live-v1');
+    await route.fulfill({ json: {
+      runId: request.runId, status: 'partial_failure', processingMode: 'live', sourceCount: 3,
+      groups: [], exclusions: [{ reason: 'RateLimited' }], etag: '"fixture"',
+    } });
+  });
+  await page.goto('/#profile');
+  await page.getByText('許可済み課題の分析', { exact: true }).click();
+  await expect(page.getByText(/OpenAI API に送信し、利用料が発生します/)).toBeVisible();
+  expect(submitted).toBe(0);
+  await page.getByRole('button', { name: '今すぐ分析', exact: true }).click();
+  await expect(page.getByText(/OpenAI API の利用制限に達しました/)).toBeVisible();
+  expect(submitted).toBe(1);
+});
+
 test('許可済みダミー課題を手動分析し、人の判断を保存する', async ({ page, request }) => {
   await page.goto('/#profile');
   await page.getByText('許可済み課題の分析（ローカル検証）', { exact: true }).click();

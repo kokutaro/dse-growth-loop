@@ -35,10 +35,11 @@ public static class ProductionEvaluationPlan
     public static void RequireWeeklyBudget(int callsUsed, int weeklyLimit, int stageUpperBound, int activeReservations,
         decimal committedJpy, decimal totalJpy, long dailyTokensUsed, long dailyTokenLimit)
     {
-        // Jev classification + Luna rerank use at most 0.5022 JPY per billable call at FX162.
+        // Both operations share the pinned OpenAI model, output limit and FX used by the production experiment.
+        const decimal perCallJpy = (16000 * JevEvaluation.InputPrice + 3000 * JevEvaluation.OutputPrice) * 162 / 1_000_000m;
         if (callsUsed < 0 || weeklyLimit > 1680 || stageUpperBound < 1 || activeReservations != 0 ||
             callsUsed > weeklyLimit - stageUpperBound || totalJpy > 2000 || committedJpy < 0 ||
-            committedJpy + stageUpperBound * .5022m > totalJpy || dailyTokensUsed < 0 || dailyTokenLimit > 4500000 ||
+            committedJpy + stageUpperBound * perCallJpy > totalJpy || dailyTokensUsed < 0 || dailyTokenLimit > 4500000 ||
             dailyTokensUsed > dailyTokenLimit - stageUpperBound * 19000L)
             throw new InvalidOperationException("Insufficient weekly money/call or daily token budget for the complete stage");
     }

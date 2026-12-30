@@ -7,7 +7,8 @@ public sealed class ReadOnlyFencedResult(AccessFence fence,string tenant,Func<IP
     /// <inheritdoc />
     public Task ExecuteAsync(HttpContext context)=>fence.RunReadOnlyAsync(tenant,async(reads,token)=>
     {
-        if(context.Items[typeof(ActorAccess)]is ActorAccess actor)await new AuthorityProvider(reads).RequireAsync(actor,token);
+        if (context.Items[typeof(ActorAccess)] is ActorAccess actor)
+            await new AuthorityProvider(reads, context.RequestServices.GetRequiredService<IConfiguration>()).RequireAsync(actor, token);
         var original=context.Response.Body;
         using var tracked=new ReadOnlyResponseStream(original);
         try

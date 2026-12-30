@@ -20,7 +20,7 @@ public sealed class ConversationHub(ConversationService service, IdentityResolve
     private ActorAccess Actor()
     {
         if (environment.IsDevelopment() && config["Data:Mode"] == "Demo")
-            return DemoActor.Resolve(Context.GetHttpContext()!);
+            return DemoActor.Resolve(Context.GetHttpContext()!, config);
         return identities.Resolve(Context.User!);
     }
     public static string Group(ActorAccess actor, string sid, int version) => $"{actor.TenantId}:{sid}:{version}";
@@ -48,10 +48,15 @@ public sealed class ConversationHub(ConversationService service, IdentityResolve
 public static class DemoActor
 {
     // Only invoked behind the Development + Demo gate. No query-string identity or arbitrary claims.
-    public static ActorAccess Resolve(HttpContext context)
+    public static ActorAccess Resolve(HttpContext context, IConfiguration config)
     {
         var person = context.Request.Headers["X-Demo-Person"].ToString();
-        return person == "" ? IdentityResolver.Demo : IdentityResolver.DemoPerson(person) ?? throw new DomainException(403, "FORBIDDEN");
+        if (person == "") return IdentityResolver.Demo;
+        if (config["Data:EngineeringOnly"] == "true" && person != IdentityResolver.Demo.PersonId && EngineeringDemo.Actor(person) is null)
+            throw new DomainException(403, "FORBIDDEN");
+        return IdentityResolver.DemoPerson(person)
+            ?? (config["Data:EngineeringDemo"] == "true" ? EngineeringDemo.Actor(person) : null)
+            ?? throw new DomainException(403, "FORBIDDEN");
     }
 }
 

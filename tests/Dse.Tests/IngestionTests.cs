@@ -42,6 +42,44 @@ public static class OfficeFixtures
 }
 public sealed class OfficeExtractionTests
 {
+    private const string ExcelContent = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml";
+    private static byte[] ExcelWithTypes(string declarations) => OfficeFixtures.Package(excel: true, extra: new()
+    {
+        ["[Content_Types].xml"] = $"<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">{declarations}</Types>"
+    });
+
+    [Fact]
+    public void Explicit_workbook_type_overrides_a_generic_xml_default()
+    {
+        var bytes = ExcelWithTypes("<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
+            $"<Override PartName=\"/xl/workbook.xml\" ContentType=\"{ExcelContent}\"/>");
+        Assert.NotEmpty(Extractor().Extract(bytes, "skills.xlsx", OfficeExtractor.ExcelMime, default).Spans);
+    }
+
+    [Theory]
+    [InlineData("xml")]
+    [InlineData("XML")]
+    public void Workbook_type_can_be_declared_by_the_xml_extension(string extension)
+    {
+        var bytes = ExcelWithTypes($"<Default Extension=\"{extension}\" ContentType=\"{ExcelContent}\"/>" +
+            "<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");
+        var result = Extractor().Extract(bytes, "skills.xlsx", OfficeExtractor.ExcelMime, default);
+        Assert.Contains(result.Spans, x => x.Text == "架空セル");
+    }
+
+    [Theory]
+    [InlineData("<Default Extension=\"xml\" ContentType=\"{0}\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/xml\"/>")]
+    [InlineData("<Default Extension=\"xml\" ContentType=\"{0}\"/><Default Extension=\"XML\" ContentType=\"application/xml\"/>")]
+    [InlineData("<Default Extension=\"xml\" ContentType=\"application/xml\"/>")]
+    [InlineData("<Default Extension=\"xlsx\" ContentType=\"{0}\"/>")]
+    [InlineData("<Override PartName=\"/xl/workbook.xml\" ContentType=\"{0}\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/xml\"/>")]
+    public void A_wrong_or_ambiguous_main_part_type_is_rejected(string declarations)
+    {
+        var bytes = ExcelWithTypes(string.Format(declarations, ExcelContent));
+        var error = Assert.Throws<DomainException>(() => Extractor().Validate(bytes, "skills.xlsx", OfficeExtractor.ExcelMime, default));
+        Assert.Equal("INVALID_PACKAGE", error.Code);
+    }
+
     [Fact]
     public void Zip_bomb_compression_ratio_is_rejected_before_expansion()
     {
@@ -222,6 +260,8 @@ public sealed class IngestionFlowTests
         Assert.Equal("failed", job.Value.Text("status")); Assert.Equal(1, h.Queue.PoisonCount);
         var next = await h.Retry.RetryAsync(IdentityResolver.Demo, job.Value.Text("id"), job.ETag, "retry-key-000001", "明示再実行", default);
         Assert.NotEqual(job.Value.Text("id"), next.Body!["jobId"]!.GetValue<string>());
+        var document = await h.Repo.ReadAsync(RecordPartition.Catalog("demo"), job.Value.Text("aggregateId"), default);
+        Assert.Equal(next.Body!["jobId"]!.GetValue<string>(), document!.Value.Text("ingestionJobId"));
         await h.Processor.RunOnceAsync(default);
         Assert.Equal("ready", (await h.Job(next)).Value.Text("status")); Assert.Equal(job.Value.Text("id"), (await h.Job(next)).Value.Text("supersedesJobId"));
     }

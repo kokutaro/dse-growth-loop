@@ -46,34 +46,32 @@ public sealed record AiLimits(bool Stopped, bool LiveOptIn, long DailyTokens, in
 }
 
 public sealed record AiModel(string Provider, string ModelId, string ModelVersion, string Region, string Sku,
-    Uri Endpoint, string Deployment, decimal InputUsdPerMillion, decimal OutputUsdPerMillion, int OutputLimit)
+    Uri Endpoint, decimal InputUsdPerMillion, decimal OutputUsdPerMillion, int OutputLimit)
 {
     public decimal Cost(long input, long output, AiLimits limits) =>
         (input * InputUsdPerMillion + output * OutputUsdPerMillion) * limits.UsdToJpy / 1_000_000m;
 
-    public static AiModel Read(IConfiguration c, string provider, int outputLimit)
+    public static readonly Uri OpenAiEndpoint = new("https://api.openai.com/v1/chat/completions");
+
+    public static AiModel Read(IConfiguration c, int outputLimit)
     {
-        var jev = provider == "Jev";
-        string Get(string key) => c[provider + ":" + key] ?? "";
-        var endpoint = new Uri(jev ? Get("Endpoint") is { Length: > 0 } e ? e : "https://api.typesafe.ai/v1/systemone" : Get("Endpoint"));
-        if (endpoint.Scheme != "https" || endpoint.UserInfo != "" || endpoint.Query != "" || endpoint.Fragment != "" || !endpoint.IsDefaultPort ||
-            (jev ? endpoint.AbsoluteUri != "https://api.typesafe.ai/v1/systemone" :
-                !endpoint.Host.EndsWith(".openai.azure.com", StringComparison.Ordinal) || endpoint.AbsolutePath != "/"))
-            throw new InvalidOperationException("Unapproved AI endpoint");
-        var id = Get(jev ? "Model" : "ModelId");
-        var version = jev ? id : Get("ModelVersion");
-        if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(version) ||
-            new[] { id, version, Get("Deployment") }.Any(x => x.Contains("latest", StringComparison.OrdinalIgnoreCase) || x.Contains("preview", StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidOperationException("Pinned AI model required");
-        if (jev && !System.Text.RegularExpressions.Regex.IsMatch(id, @"^jev-\d+\.\d+\.\d+$"))
-            throw new InvalidOperationException("Versioned Jev ID required");
-        if (!jev && (string.IsNullOrWhiteSpace(Get("Region")) || Get("Sku") is not ("Standard" or "GlobalStandard" or "DataZoneStandard") || string.IsNullOrWhiteSpace(Get("Deployment"))))
-            throw new InvalidOperationException("Foundry contract pin required");
+        string Get(string key) => c["OpenAI:" + key] ?? "";
+        if (Get("Endpoint") is { Length: > 0 } endpoint && endpoint != OpenAiEndpoint.AbsoluteUri)
+            throw new InvalidOperationException("Unapproved OpenAI endpoint");
+        var id = Get("ModelId");
+        // The local launcher uses the exact public ID returned by Chat Completions.
+        // Deployed and ledger-backed configurations still require a pinned snapshot.
+        var localLuna = id == "gpt-6-luna" && c["Data:Mode"] == "Demo" &&
+            c["AiUsage:AccountingMode"] == "Disabled" && !string.IsNullOrWhiteSpace(c["Data:LocalPath"]);
+        var dated = System.Text.RegularExpressions.Regex.IsMatch(id, @"\Agpt-(?!gpt-)[a-z0-9.-]+-\d{4}-\d{2}-\d{2}\z") &&
+            !id.Contains("preview") && !id.Contains("latest") &&
+            DateOnly.TryParseExact(id[^10..], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _);
+        if (!localLuna && !dated)
+            throw new InvalidOperationException("A dated OpenAI model snapshot is required");
         var input = decimal.Parse(Get("InputUsdPerMillion"), CultureInfo.InvariantCulture);
         var output = decimal.Parse(Get("OutputUsdPerMillion"), CultureInfo.InvariantCulture);
         var ceiling = int.Parse(Get("OutputLimit"), CultureInfo.InvariantCulture);
-        if (input <= 0 || output < 0 || ceiling < outputLimit) throw new InvalidOperationException("AI price/output contract required");
-        return new(provider, id, version, jev ? "typesafe" : Get("Region"), jev ? "input-token" : Get("Sku"), endpoint,
-            Get("Deployment"), input, output, ceiling);
+        if (input <= 0 || output <= 0 || ceiling < outputLimit) throw new InvalidOperationException("OpenAI price/output contract required");
+        return new("OpenAI", id, id, "global", "standard", OpenAiEndpoint, input, output, ceiling);
     }
 }

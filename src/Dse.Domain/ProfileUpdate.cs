@@ -52,7 +52,7 @@ public sealed record ProfileUpdate([property: JsonRequired] string DisplayName, 
     public void Validate()
     {
         if (PublicationState is not (null or "published" or "withdrawn") || string.IsNullOrWhiteSpace(DisplayName) || DisplayName.EnumerateRunes().Count() > 100 ||
-            Action is not ("correct" or "confirm") || ExperienceEdits is null || ExperienceEdits.Length > 20 ||
+            Action is not ("correct" or "confirm") || ExperienceEdits is null ||
             ExperienceEdits.Any(e => e is null || (e.ExperienceId is null || !RecordJson.IsId(e.ExperienceId)) || string.IsNullOrWhiteSpace(e.Description) ||
                 e.Description.EnumerateRunes().Count() > 8000 || e.Period is null) ||
             ExperienceEdits.Select(e => e.ExperienceId).Distinct().Count() != ExperienceEdits.Length)

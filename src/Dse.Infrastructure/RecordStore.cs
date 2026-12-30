@@ -17,6 +17,8 @@ public interface IRecordStore
 {
     Task<StoredRecord?> ReadAsync(RecordPartition partition, string id, CancellationToken ct);
     Task CommitAsync(RecordPartition partition, IReadOnlyList<RecordWrite> writes, CancellationToken ct);
+    Task CommitProfileAsync(RecordPartition partition, IReadOnlyList<RecordWrite> writes, CancellationToken ct) =>
+        CommitAsync(partition, writes, ct);
     Task<RecordPage> QueryAsync(RecordPartition partition, string kind, string? parentField, string? parentId, int size, string? token, CancellationToken ct);
 }
 public sealed record RecordPage(StoredRecord[] Items, string? ContinuationToken);
@@ -24,6 +26,12 @@ public sealed record RecordPage(StoredRecord[] Items, string? ContinuationToken)
 public interface IPrimaryRepository : IRecordStore;
 public sealed class PrimaryRepository(IRecordStore store) : IPrimaryRepository
 {
+    public Task CommitProfileAsync(RecordPartition partition, IReadOnlyList<RecordWrite> writes, CancellationToken ct)
+    {
+        FencedReadPhase.RequireWritable();
+        if (writes.Any(w => w.Value.Text("kind") == "searchUnit")) throw new ArgumentException("Use projection repository");
+        return store.CommitProfileAsync(partition, writes, ct);
+    }
     internal bool Backs(IRecordStore candidate)=>ReferenceEquals(store,candidate);
     public async Task<StoredRecord?> ReadAsync(RecordPartition partition, string id, CancellationToken ct)
     {
@@ -66,11 +74,16 @@ public sealed class MemoryRecordStore : IRecordStore
         lock (sync) return Task.FromResult(records.TryGetValue((partition, id), out var value)
             ? new StoredRecord(value.Value.Copy(), value.ETag) : null);
     }
-    public Task CommitAsync(RecordPartition partition, IReadOnlyList<RecordWrite> writes, CancellationToken ct)
+    public Task CommitAsync(RecordPartition partition, IReadOnlyList<RecordWrite> writes, CancellationToken ct) =>
+        Commit(partition, writes, ct, profile: false);
+    public Task CommitProfileAsync(RecordPartition partition, IReadOnlyList<RecordWrite> writes, CancellationToken ct) =>
+        Commit(partition, writes, ct, profile: true);
+    private Task Commit(RecordPartition partition, IReadOnlyList<RecordWrite> writes, CancellationToken ct, bool profile)
     {
         FencedReadPhase.RequireWritable();
         ct.ThrowIfCancellationRequested();
-        BatchRules.Validate(partition, writes);
+        if (profile) BatchRules.ValidateProfile(partition, writes);
+        else BatchRules.Validate(partition, writes);
         lock (sync)
         {
             foreach (var write in writes)
@@ -126,7 +139,7 @@ internal static class AiResultStoragePolicy
     }
 }
 
-public sealed class CosmosRecordStore(CosmosClient client, IConfiguration configuration, ILogger<CosmosRecordStore> logger) : IRecordStore
+internal sealed class CosmosBatchStore(CosmosClient client, IConfiguration configuration, ILogger<CosmosRecordStore> logger) : IRecordStore
 {
     private Container Container(RecordPartition partition) => client.GetContainer(configuration["Cosmos:Database"] ?? "dse-growth-loop", partition.Container);
     private void Measure(string operation, double ru, long start) => logger.LogInformation(

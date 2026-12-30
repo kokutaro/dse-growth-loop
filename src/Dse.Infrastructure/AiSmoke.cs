@@ -17,8 +17,8 @@ public static class AiSmoke
             limits.Attempts != 1 || limits.InputTokens > 8000 || limits.OutputTokens > 1000 ||
             config["AiSmoke:MaxInputTokens"] != limits.InputTokens.ToString() || config["AiSmoke:MaxOutputTokens"] != limits.OutputTokens.ToString())
             throw new InvalidOperationException("AI smoke requires Azure, explicit approval/operator/dummy-only/suite/count/token limits and MaxAttempts=1");
-        _ = AiModel.Read(config, "Jev", limits.OutputTokens);
-        _ = AiModel.Read(config, "Foundry", limits.OutputTokens);
+        _ = AiModel.Read(config, limits.OutputTokens);
+        if (!OpenAiCredentials.IsConfigured(config["OPENAI_API_KEY"])) throw new InvalidOperationException("OpenAI key required");
     }
 
     public static async Task<bool> RunAsync(IConfiguration config, IdentityResolver identities, IPrimaryRepository repository,
@@ -55,21 +55,21 @@ public static class AiSmoke
         audit["maxInputTokens"] = AiLimits.Read(config).InputTokens; audit["maxOutputTokens"] = AiLimits.Read(config).OutputTokens;
         await repository.CommitAsync(RecordPartition.Catalog(tenant), [RecordWrite.Create(job), RecordWrite.Create(audit)], ct);
         var context = new AiContext(actor, id, "smoke-v1", "taxonomy-v1", 1, [], []);
-        var jev = await decisions.DecideAsync(context, "A fictional customer requests a dummy invoice.",
+        var classification = await decisions.DecideAsync(context, "A fictional customer requests a dummy invoice.",
             [new("department", "Select the department.", new Dictionary<string, string> { ["billing"] = "Invoice", ["technical"] = "Technical support" })],
             connections ? [new("invoice_request", "Does this fictional customer request an invoice?", true)] : [], ct);
-        var foundry = await structurer.StructureAsync(context, "Fictional project: a dummy inventory report. Extract one fact; no evidence IDs are supplied.", ct);
+        var structure = await structurer.StructureAsync(context, "Fictional project: a dummy inventory report. Extract one fact; no evidence IDs are supplied.", ct);
         AiResult<Ranking>? ranking = connections
             ? await reranker.RerankAsync(context with { Candidates = [candidate!] }, "営業案件の引き継ぎを整理した架空の経験者", ct)
             : null;
-        var ok = jev.Status == AiStatus.Succeeded && foundry.Status == AiStatus.Succeeded;
+        var ok = classification.Status == AiStatus.Succeeded && structure.Status == AiStatus.Succeeded;
         if (connections) ok &= ranking!.Status == AiStatus.Succeeded;
         var stored = (await repository.ReadAsync(RecordPartition.Catalog(tenant), id, ct))!;
-        job["status"] = ok ? "ready" : "failed"; job["resultId"] = ranking?.RunId ?? foundry.RunId; job["lastErrorCode"] = ok ? null : "AI_FAILED";
+        job["status"] = ok ? "ready" : "failed"; job["resultId"] = ranking?.RunId ?? structure.RunId; job["lastErrorCode"] = ok ? null : "AI_FAILED";
         await repository.CommitAsync(RecordPartition.Catalog(tenant), [RecordWrite.Replace(job, stored.ETag)], ct);
-        Console.WriteLine($"Jev {jev.Status} {jev.Failure} run={jev.RunId}; Foundry {foundry.Status} {foundry.Failure} run={foundry.RunId}");
-        if (ranking is not null) Console.WriteLine($"Foundry rerank {ranking.Status} {ranking.Failure} run={ranking.RunId}");
-        foreach (var runId in new[] { jev.RunId, foundry.RunId, ranking?.RunId }.Where(x => x is not null))
+        Console.WriteLine($"OpenAI classification {classification.Status} {classification.Failure} run={classification.RunId}; OpenAI structure {structure.Status} {structure.Failure} run={structure.RunId}");
+        if (ranking is not null) Console.WriteLine($"OpenAI rerank {ranking.Status} {ranking.Failure} run={ranking.RunId}");
+        foreach (var runId in new[] { classification.RunId, structure.RunId, ranking?.RunId }.Where(x => x is not null))
         {
             var row = await repository.ReadAsync(RecordPartition.Catalog(tenant), runId!, ct);
             if (row?.Value.Text("kind") != "aiRun") continue;

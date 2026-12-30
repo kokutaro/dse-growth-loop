@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Dse.Domain;
 using Microsoft.Extensions.Configuration;
 
@@ -76,7 +77,8 @@ public sealed partial class AnonymousWorkspaceService
         return row;
     }
     public AnonymousWorkspaceCapabilities Capabilities() => new("anonymous-workspace-v1", true, true, true, true, false,
-        config["Workspace:LegacyApisRestricted"] == "true" ? "operator-or-development" : "not-enforced", config["Data:Mode"] == "Demo" ? "fixture" : "server");
+        config["Workspace:LegacyApisRestricted"] == "true" ? "operator-or-development" : "not-enforced", config["Data:Mode"] == "Demo" ? "fixture" : "server")
+        { CandidateSearchModel = CandidateSearchModel() };
 
     // Caller owns the tenant fence. Mapping indexes contain internal IDs only in private storage.
     private async Task<StoredRecord> EnsureRoomMapAsync(ActorAccess actor, JsonObject challenge, JsonObject session, CancellationToken ct)
@@ -346,13 +348,22 @@ public sealed partial class AnonymousWorkspaceService
         }
         return new(rooms.ToArray(), page.ContinuationToken);
     }
-    private static SearchRequest Conditions(string text)
+    // Japanese particles do not separate words with spaces. Keep identifiers
+    // such as C#, .NET and Node.js intact when reading a question.
+    [GeneratedRegex(@"[a-z0-9_+#.]+(?:-[a-z0-9_+#.]+)*|[ァ-ヺー]+", RegexOptions.CultureInvariant)]
+    private static partial Regex SkillTokens();
+
+    internal static SearchRequest Conditions(string text)
     {
         SearchInput.RequireSafe(text);
         var terms = ProfileExtraction.Terms(text).Concat(new[] { "引き継ぎ", "チェックリスト", "標準化" }.Where(t => text.Contains(t, StringComparison.Ordinal))).Distinct().Take(20).ToArray();
         var categories = ProfileExtraction.DomainHints(text).Where(x => x != "unknown").Select(x => new CategoryKey("domain", x)).Take(10).ToArray();
-        if (terms.Length + categories.Length == 0) throw new DomainException(422, "SEARCH_CONDITIONS_REQUIRED");
-        return new(categories, [], terms);
+        var skills = SkillTokens().Matches(SpecificSkillRules.Normalize(text))
+            .Select(m => m.Value.TrimEnd('.'))
+            .Where(s => s.Length is >= 2 and <= SpecificSkillRules.MaxCandidateLength && s.Any(char.IsLetter))
+            .Distinct(StringComparer.Ordinal).Take(20).ToArray();
+        if (terms.Length + categories.Length + skills.Length == 0) throw new DomainException(422, "SEARCH_CONDITIONS_REQUIRED");
+        return new(categories, [], terms) { SpecificSkills = skills, MatchInvitationTechnologies = true };
     }
     public async Task<AnonymousWorkspacePage<AnonymousWorkspaceCandidate>> CandidatesUnderFenceAsync(ActorAccess actor, string challengeId, CancellationToken ct)
     {
@@ -367,19 +378,17 @@ public sealed partial class AnonymousWorkspaceService
             using var budget = new SearchBudget();
             var raw = await projections.FindAsync(request, actor.Search, ct);
             var allowed = await guard.FilterUnderFenceAsync(actor, raw.Where(x => x.EntityType == "person" && x.EntityId != actor.PersonId), ct);
-            var candidates = Retriever.Search(allowed, request, actor.Search).Candidates.Take(10).ToArray(); List<AnonymousWorkspaceCandidate> response = [];
+            var candidates = Retriever.Search(allowed, request, actor.Search).Candidates;
+            List<AnonymousWorkspaceCandidate> response = [];
             foreach (var candidate in candidates)
             {
-                var person = await Person(actor, candidate.EntityId, ct);
-                if (person is null || !person.HasRole("member") || !AccessPolicy.InScope(person, resolved.Session.Value) || !await BoundProfileAsync(actor,person,ct)) continue;
-                var participation = await repository.ReadAsync(RecordPartition.Conversation(actor.TenantId, resolved.Session.Value.Text("id")), ConversationService.ParticipationId(candidate.EntityId), ct);
-                if (participation is not null && participation.Value.Text("accessEpoch") == person.AccessEpoch) continue;
-                var token = Opaque("awt-"); var row = Mapping(actor, token, "candidate", resolved.Session.Value.Text("id"));
-                row["boundPrincipalId"] = actor.PrincipalId; row["boundChallengeId"] = resolved.Challenge.Value.Text("id"); row["boundChallengeEtag"] = resolved.Challenge.ETag;
-                row["authorityToken"] = person.AuthorityToken; row["targetAccessEpoch"] = person.AccessEpoch;
-                row["unit"] = JsonSerializer.SerializeToNode(candidate.Units[0], Json); row["expiresAt"] = clock.GetUtcNow().AddMinutes(10);
+                var person = await InvitablePersonAsync(actor, candidate.EntityId, resolved.Session.Value, ct);
+                if (person is null) continue;
+                var row = CandidateMapping(actor, person, resolved.Challenge, resolved.Session.Value.Text("id"));
+                row["unit"] = JsonSerializer.SerializeToNode(candidate.Units[0], Json);
                 await repository.CommitAsync(Catalog(actor), [RecordWrite.Create(row)], ct);
-                response.Add(new(token, "協力候補" + (response.Count + 1), candidate.Routes));
+                response.Add(new(row.Text("id"), "協力候補" + (response.Count + 1), candidate.Routes));
+                if (response.Count == 10) break;
             }
             return new(response.ToArray());
         }, ct);
@@ -394,17 +403,24 @@ public sealed partial class AnonymousWorkspaceService
                 candidate.Value["expiresAt"]!.Deserialize<DateTimeOffset>(Json) <= clock.GetUtcNow()) throw new DomainException(409, "CANDIDATE_EXPIRED");
             var challenge = await chat.ChallengeAsync(actor, resolved.ChallengeId, token);
             if (candidate.Value.Text("boundChallengeId") != resolved.ChallengeId || candidate.Value.Text("boundChallengeEtag") != challenge.ETag) throw new DomainException(409, "SOURCE_REVOKED");
-            var unit = candidate.Value["unit"]!.Deserialize<SearchUnit>(Json)!;
-            await guard.RequireAsync(actor, unit, token);
-            var person = await Person(actor,unit.EntityId,token);
+            string personId;
+            if (candidate.Value["matchedUnits"] is not null)
+                personId = await RequireInvitationSourcesAsync(actor, candidate.Value, token);
+            else
+            {
+                var unit = candidate.Value["unit"]!.Deserialize<SearchUnit>(Json)!;
+                await guard.RequireAsync(actor, unit, token);
+                personId = unit.EntityId;
+            }
+            var person = await Person(actor,personId,token);
             if (person is null || person.AuthorityToken != candidate.Value.Text("authorityToken") || person.AccessEpoch != candidate.Value.Text("targetAccessEpoch") ||
                 !await BoundProfileAsync(actor,person,token)) throw new DomainException(409,"SOURCE_REVOKED");
-            await chat.InviteAsync(actor, resolved.SessionId, key, etag, new(unit.EntityId), config["Data:Mode"] == "Demo", token);
+            await chat.InviteAsync(actor, resolved.SessionId, key, etag, new(personId), config["Data:Mode"] == "Demo", token);
             // The saved invitation is re-read under the room lock for the public ack.
             return await chat.LockedAsync(actor, resolved.SessionId, async () =>
             {
                 var session = await chat.SessionAsync(actor, resolved.SessionId, token); var map = await ReadMapping(actor, roomId, "room", token);
-                var participation = (await repository.ReadAsync(RecordPartition.Conversation(actor.TenantId, resolved.SessionId), ConversationService.ParticipationId(unit.EntityId), token))!;
+                var participation = (await repository.ReadAsync(RecordPartition.Conversation(actor.TenantId, resolved.SessionId), ConversationService.ParticipationId(personId), token))!;
                 return await InvitationDtoAsync(actor, await EnsureInvitationMapAsync(actor, map.Value, participation.Value, token), map.Value, challenge, session, participation, token);
             }, token);
         }, ct);

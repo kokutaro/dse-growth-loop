@@ -3,7 +3,7 @@
   "info": {
     "title": "DSE anonymous workspace, identity disclosure and operation measurement APIs",
     "version": "anonymous-workspace-v1",
-    "description": "構造化識別子は明示allowlistのroom/operation局所opaque DTOへ置換。自由文の本人名・所属・引用等の完全匿名化は保証しない(freeTextAnonymized=false)。実名開示は公開/分析同意と独立し、全現参加者が同じ最新版へ同意した場合だけprofile表示名を共有。計測はoperator限定の部分観測で受入ゲートは常にfalse。今回Live環境での実JWT/有料呼出しは未実行。"
+    "description": "構造化識別子は明示allowlistのroom/operation局所opaque DTOへ置換。自由文の本人名・所属・引用等の完全匿名化は保証しない(freeTextAnonymized=false)。実名開示は公開/分析同意と独立し、全現参加者が同じ最新版へ同意した場合だけprofile表示名を共有。計測はoperator限定の部分観測で受入ゲートは常にfalse。匿名の協力者検索では明示した場合のみ OpenAI を利用する。"
   },
   "paths": {
     "/api/v1/workspace/rooms/{roomId}/identity-consent": {
@@ -867,7 +867,7 @@
     },
     "/api/v1/workspace/challenges/{id}/candidates": {
       "get": {
-        "summary": "課題に対する匿名協力候補tokenを取得",
+        "summary": "登録語で匿名の協力候補を検索する（外部送信なし）",
         "description": "課題所有者だけ。課題本文の決定論的条件・参加可否とscope/原本を再検証。人物検索結果/内部人物IDを返さない。tokenは主体/課題/room/課題ETagに結び付く10分有効操作token。",
         "security": [
           {
@@ -935,6 +935,88 @@
           }
         },
         "x-contract-family": "anonymous-workspace-v1"
+      }
+    },
+    "/api/v1/workspace/challenges/{id}/candidate-search": {
+      "post": {
+        "summary": "相談と実務・要素技術を AI で照合し、匿名候補を順位付けする",
+        "description": "相談者による明示操作。対象の相談と権限内の案件の抜粋を OpenAI に送る有料検索。役割と案件期間はサーバーで集計する。依頼用の識別子は相談者と課題の版にひも付き10分間有効。候補の検索だけでは参加依頼は送信されない。",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "x-required-roles": [
+          "member"
+        ],
+        "x-current-source-authorization": true,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/ChallengeId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "匿名の候補を相談ごとのおすすめ順で返す。氏名、社内ID、原文、点数は含めない。",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CandidateSearchResults"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID_INPUT: 不正DTO/未知field/header/範囲"
+          },
+          "401": {
+            "description": "認証必要"
+          },
+          "403": {
+            "description": "FORBIDDEN: 操作role/owner権限なし"
+          },
+          "404": {
+            "description": "NOT_FOUND: opaque ID不正/別主体/現権限で対象なし"
+          },
+          "409": {
+            "description": "相談・権限・出典の変更、または AI 検索が無効"
+          },
+          "413": {
+            "description": "入力本文上限"
+          },
+          "422": {
+            "description": "識別情報を含む相談、または分割後も入力上限を超える根拠"
+          },
+          "429": {
+            "description": "records要求上限"
+          },
+          "503": {
+            "description": "AI の実行枠が使用中・終了未確認なら CANDIDATE_AI_BUSY。AI 応答の検証失敗や依存サービス障害を含め、一部の順位を返さない。"
+          }
+        },
+        "x-contract-family": "anonymous-workspace-v1",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CandidateSearchRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/workspace/rooms/{id}/invitations": {
@@ -1807,6 +1889,11 @@
               "not-enforced"
             ]
           },
+          "candidateSearchModel": {
+            "type": "string",
+            "pattern": "^gpt-6-luna(?:-.+)?$",
+            "description": "Live の AI 検索を提供する場合に表示するモデル名。"
+          },
           "processingMode": {
             "enum": [
               "fixture",
@@ -2093,6 +2180,283 @@
           }
         }
       },
+      "CandidateSearchRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "useOpenAi"
+        ],
+        "properties": {
+          "useOpenAi": {
+            "type": "boolean",
+            "const": true
+          }
+        }
+      },
+      "CandidateMatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "relevance",
+          "role",
+          "periodBand",
+          "topic"
+        ],
+        "properties": {
+          "relevance": {
+            "enum": [
+              "direct",
+              "related",
+              "inferred",
+              "listed"
+            ]
+          },
+          "role": {
+            "enum": [
+              "lead",
+              "contributor",
+              "assisted",
+              "unknown"
+            ]
+          },
+          "periodBand": {
+            "enum": [
+              "unknown",
+              "underThreeMonths",
+              "threeToSixMonths",
+              "sixToTwelveMonths",
+              "oneToTwoYears",
+              "twoYearsPlus"
+            ]
+          },
+          "topic": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 36,
+            "description": "依頼者の相談に含まれる技術の語。該当語がなければ null。"
+          },
+          "activity": {
+            "enum": [
+              "design",
+              "implementation",
+              "testing",
+              "operations"
+            ]
+          },
+          "confidence": {
+            "enum": [
+              "moderate",
+              "high"
+            ],
+            "description": "複数の記載から推定した場合の裏付けの強さ。統計的な確率を表さない。"
+          },
+          "support": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "projectWork",
+                "acquiredSkill",
+                "multipleProjects"
+              ]
+            },
+            "contains": {
+              "const": "projectWork"
+            },
+            "minItems": 1,
+            "maxItems": 3,
+            "uniqueItems": true,
+            "description": "技術と担当作業の対応、同じ技術の習得、別案件での裏付け。"
+          }
+        },
+        "if": {
+          "properties": {
+            "relevance": {
+              "const": "inferred"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "confidence",
+            "support"
+          ],
+          "properties": {
+            "role": {
+              "enum": [
+                "lead",
+                "contributor",
+                "assisted"
+              ]
+            }
+          },
+          "if": {
+            "properties": {
+              "confidence": {
+                "const": "high"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "support": {
+                "minItems": 2
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "support": {
+                "maxItems": 1
+              }
+            }
+          }
+        },
+        "else": {
+          "properties": {
+            "confidence": false,
+            "support": false
+          }
+        }
+      },
+      "RankedCandidate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "token",
+          "aliasLabel",
+          "matchingRoutes",
+          "match"
+        ],
+        "properties": {
+          "token": {
+            "$ref": "#/components/schemas/CandidateToken"
+          },
+          "aliasLabel": {
+            "type": "string",
+            "pattern": "^協力候補(?:[1-9]|10)$"
+          },
+          "matchingRoutes": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 1,
+            "items": {
+              "enum": [
+                "semanticPractice",
+                "inferredPractice",
+                "technologyList"
+              ]
+            }
+          },
+          "match": {
+            "$ref": "#/components/schemas/CandidateMatch"
+          }
+        },
+        "if": {
+          "properties": {
+            "matchingRoutes": {
+              "const": [
+                "technologyList"
+              ]
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "match": {
+              "properties": {
+                "relevance": {
+                  "const": "listed"
+                },
+                "role": {
+                  "const": "unknown"
+                }
+              },
+              "not": {
+                "required": [
+                  "activity"
+                ]
+              }
+            }
+          }
+        },
+        "else": {
+          "if": {
+            "properties": {
+              "matchingRoutes": {
+                "const": [
+                  "inferredPractice"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "match": {
+                "properties": {
+                  "relevance": {
+                    "const": "inferred"
+                  }
+                }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "match": {
+                "properties": {
+                  "relevance": {
+                    "enum": [
+                      "direct",
+                      "related"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "CandidateSearchResults": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "mode",
+          "items"
+        ],
+        "properties": {
+          "mode": {
+            "enum": [
+              "openai",
+              "cached",
+              "mixed",
+              "noSources"
+            ]
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 10,
+            "items": {
+              "$ref": "#/components/schemas/RankedCandidate"
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "mode": {
+              "const": "noSources"
+            }
+          }
+        },
+        "then": {
+          "properties": {
+            "items": {
+              "maxItems": 0
+            }
+          }
+        }
+      },
       "Candidate": {
         "type": "object",
         "additionalProperties": false,
@@ -2110,6 +2474,7 @@
           },
           "matchingRoutes": {
             "type": "array",
+            "description": "匿名候補に一致した項目の種類。specificSkills は実務経験の記載、technologyList は案件の要素技術の記載を示す。要素技術だけの一致では実務経験は未確認。",
             "items": {
               "type": "string"
             }

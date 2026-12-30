@@ -1,0 +1,36 @@
+{
+  "purpose": "旧スナップショットに差分を適用し、OpenAI 移行直前の回帰評価ソースを再現する。旧計画・承認を新規推論に流用しない。",
+  "executionEnabled": false,
+  "changes": {
+    "src/Dse.ProductionEvaluation/Program.cs": {
+      "regressionEdits": [
+        [
+          "var tenant = config[\"Auth:TenantId\"]",
+          "var regressionAllOnly = config.GetValue<bool>(\"Validation:RegressionAllOnly\");\nvar arms = ProductionEvaluationPlan.Arms(regression, bothTargets, regressionAllOnly);\nvar tenant = config[\"Auth:TenantId\"]"
+        ],
+        [
+          "Arms = ProductionEvaluationPlan.Arms(regression, bothTargets)",
+          "Arms = arms"
+        ],
+        [
+          "(regression || bothTargets ? 96 : 48)",
+          "(arms.Length * 48)"
+        ],
+        [
+          "foreach (var arm in ProductionEvaluationPlan.Arms(regression, bothTargets))",
+          "foreach (var arm in arms)"
+        ]
+      ],
+      "openAiSha256": "e78b95090727f5bd81581d7de08a1f723285d772c2cfd391e4d795e99ae24a2f"
+    },
+    "src/Dse.Evaluation/ProductionEvaluationPlan.cs": {
+      "regressionEdits": [
+        [
+          "public static string[] Arms(bool regression, bool bothTargets) => regression || bothTargets ? [\"all\", \"targeted\"] : [\"all\"];",
+          "public static string[] Arms(bool regression, bool bothTargets, bool regressionAllOnly = false)\n    {\n        if (regressionAllOnly && !regression) throw new ArgumentException(\"Reduced arms are only permitted for observed regression\");\n        return regressionAllOnly ? [\"all\"] : regression || bothTargets ? [\"all\", \"targeted\"] : [\"all\"];\n    }"
+        ]
+      ],
+      "openAiSha256": "dfe91a45dbb625d46ce65da0eed78951dd69ce4ac450f3657e7b15f8abf64437"
+    }
+  }
+}

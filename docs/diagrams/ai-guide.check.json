@@ -1,0 +1,95 @@
+{
+  "browser": "153.0.8010.12",
+  "widths": [
+    [
+      320,
+      740
+    ],
+    [
+      375,
+      812
+    ],
+    [
+      390,
+      844
+    ],
+    [
+      430,
+      932
+    ],
+    [
+      700,
+      960
+    ],
+    [
+      768,
+      1024
+    ],
+    [
+      920,
+      960
+    ],
+    [
+      921,
+      960
+    ],
+    [
+      1024,
+      768
+    ],
+    [
+      1151,
+      900
+    ],
+    [
+      1280,
+      800
+    ],
+    [
+      1440,
+      900
+    ],
+    [
+      1600,
+      1000
+    ],
+    [
+      1920,
+      1080
+    ],
+    [
+      2048,
+      1320
+    ]
+  ],
+  "schemes": [
+    "light",
+    "dark"
+  ],
+  "pages": [
+    "map",
+    "example",
+    "roles",
+    "storage",
+    "history",
+    "steps"
+  ],
+  "workflows": 9,
+  "roles": 7,
+  "steps": 27,
+  "checkedLinks": 183,
+  "pdfPages": 14,
+  "specification": "7c9eb416150d8355d6a1cf9e4be5923d74dadcb63a769632096e457858cbd459",
+  "html": "06452679356d7a7b8bbcc2605c34bc9c414370ea62a6bf0631eb51ebfe645046",
+  "files": {
+    "ai-guide.map.390.light.png": "2c981f87a05795cbcf0e257865e66b0d067a53bc114e7289ea2a3df3f29ddd15",
+    "ai-guide.example.390.light.png": "46c997e5027f8439c180fe28845ff8bbd115d2d6b61eccc46993fe49588bbfb1",
+    "ai-guide.map.1440.light.png": "14d250c6f7ae12deff479a166d770b7a3fc850955cf6c336b911d1b97e5ae791",
+    "ai-guide.example.1440.light.png": "aa2d2305cf279c9349bfaf5fbdfed9ac47134776a96b4636dc98bc7905f3695d",
+    "ai-guide.map.390.dark.png": "4238365d5c310a1bdc7e95259e693f2a05a39958e0362b0a4042cacf877657b3",
+    "ai-guide.example.390.dark.png": "29ab9e04ad00919b5aba03bafa175e1a4d239ec71aa32f6b7e482a4bb85e9246",
+    "ai-guide.map.1440.dark.png": "5a2e9fd50a61cc74e36ca228d474fa17482cfd125b3099aff7a315b3793cfff6",
+    "ai-guide.example.1440.dark.png": "82ac1cd8b7818d9ce505db580ded474fac5c9c89340fbb4fa2176c3286dac843",
+    "ai-guide.pdf": "6750e829cf96997780f847436d36bc22c8fae5fa72ceb971b7581c74610eb0d6"
+  }
+}

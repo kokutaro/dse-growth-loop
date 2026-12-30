@@ -14,7 +14,7 @@ public class ConnectionSmokeTests
         ["Auth:TenantId"] = "22222222-2222-2222-2222-222222222222",
         ["Cosmos:Endpoint"] = "https://dummy.documents.azure.com:443/", ["Cosmos:Database"] = "dse-growth-loop",
         ["Storage:BlobEndpoint"] = "https://dummy.blob.core.windows.net/", ["Storage:QueueEndpoint"] = "https://dummy.queue.core.windows.net/",
-        ["KeyVault:Uri"] = "https://dummy.vault.azure.net/", ["Jev:SecretVersion"] = "0123456789abcdef0123456789abcdef"
+        ["OPENAI_API_KEY"] = "test-only"
     }).Build();
 
     [Theory]
@@ -39,8 +39,7 @@ public class ConnectionSmokeTests
     [InlineData("Cosmos:Database", "production")]
     [InlineData("Storage:BlobEndpoint", "http://dummy.blob.core.windows.net/")]
     [InlineData("Storage:QueueEndpoint", "https://dummy.queue.core.windows.net.evil.example/")]
-    [InlineData("KeyVault:Uri", "https://dummy.vault.azure.net/secret")]
-    [InlineData("Jev:SecretVersion", "")]
+    [InlineData("OPENAI_API_KEY", "")]
     public void Rejects_before_any_network_access(string key, string value)
     {
         var config = Config(); config[key] = value; Assert.Throws<InvalidOperationException>(() => ConnectionSmoke.Validate(config));

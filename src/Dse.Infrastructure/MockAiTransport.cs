@@ -6,15 +6,17 @@ namespace Dse.Infrastructure;
 public sealed class MockAiTransport : IAiTransport
 {
     public static MockAiTransport Instance { get; } = new();
-    public static AiModel Model(string operation) => new(operation == "decide" ? "Jev" : "Foundry", "mock-v1", "mock-v1", "local", "mock",
-        new Uri("https://example.invalid/"), "mock-v1", 0, 0, 8000);
+    public static AiModel Model { get; } = new("Mock", "mock-v1", "mock-v1", "local", "mock",
+        new Uri("https://example.invalid/"), 0, 0, 8000);
     public Task<AiWireResponse> SendAsync(AiModel model, JsonObject body, int maxResponseBytes, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
-        if (model.Provider == "Jev")
+        var operation = body["response_format"]!["json_schema"]!["name"]!.GetValue<string>();
+        var input = JsonNode.Parse(body["messages"]![1]!["content"]!.GetValue<string>())!;
+        if (operation == "decide")
         {
             var answers = new JsonObject();
-            foreach (var pair in body["questions"]!.AsObject())
+            foreach (var pair in input["questions"]!.AsObject())
             {
                 var q = pair.Value!.AsObject();
                 if (q["type"]!.GetValue<string>() == "noul") answers[pair.Key] = new JsonObject { ["type"] = "noul", ["noul"] = pair.Key == "assistance" ? 0.9 : 0.5 };
@@ -22,19 +24,28 @@ public sealed class MockAiTransport : IAiTransport
                 {
                     var keys = q["criteria"]!.AsObject().Select(x => x.Key).ToArray();
                     var p = new JsonObject(); foreach (var key in keys) p[key] = 1d / keys.Length;
-                    answers[pair.Key] = new JsonObject { ["type"] = "choice", ["choice"] = keys[0], ["probabilities"] = p, ["confidence"] = 0d };
+                    var answer = new JsonObject { ["type"] = "choice" };
+                    if (input["state"]?["workbookPolicy"]?.GetValue<string>() != Dse.Domain.WorkbookRules.DomainPrompt)
+                        answer["choice"] = keys[0];
+                    answer["probabilities"] = p;
+                    answer["confidence"] = 0d;
+                    answers[pair.Key] = answer;
                 }
             }
-            return Task.FromResult(new AiWireResponse(new() { ["model"] = model.ModelId, ["answers"] = answers }, new(0, 0, false)));
+            return Reply(new JsonObject { ["answers"] = answers });
         }
-        var operation = body["response_format"]!["json_schema"]!["name"]!.GetValue<string>();
-        var input = JsonNode.Parse(body["messages"]![1]!["content"]!.GetValue<string>())!;
         if (input["cells"] is JsonObject cells)
             input["evidence"] = new JsonArray(cells.Select(p => { var e=p.Value!.DeepClone().AsObject();e["id"]=p.Key;return (JsonNode)e; }).ToArray());
         var evidenceIds = input["evidence"]!.AsArray().Select(x => x!["id"]!.GetValue<string>()).ToArray();
         JsonObject content;
         if (operation == "structure" && input["structurePolicy"]?.GetValue<string>() == ProfilePipeline.WordEvidencePromptVersion)
             content = new() { ["evidenceId"] = evidenceIds.Single() };
+        else if (operation == "structureWorkbook" && input["workbookPolicy"]?.GetValue<string>() == Dse.Domain.WorkbookRules.BatchVersion)
+        {
+            var assignments = new JsonObject();
+            foreach (var id in evidenceIds) assignments[id] = "context";
+            content = new() { ["assignments"] = assignments };
+        }
         else if (operation == "structureWorkbook")
             content = new() { ["sections"] = new JsonArray(new JsonObject { ["kind"] = "context", ["evidenceIds"] = Dse.Domain.RecordJson.Array(evidenceIds), ["startEvidenceId"] = null, ["endEvidenceId"] = null, ["precision"] = "unknown", ["endState"]="unknown" }) };
         else if (operation == "extractSkills")
@@ -58,14 +69,17 @@ public sealed class MockAiTransport : IAiTransport
             if (input["skillContextPolicy"]?.GetValue<string>() == Dse.Domain.SpecificSkillRules.ContextPolicy)
                 foreach (var item in items) item!["contentKind"] = item!["basis"]!.GetValue<string>()=="knowledge"?"technology_list":"skill_statement";
             if (input["workbookPolicy"]?.GetValue<string>() == Dse.Domain.WorkbookRules.CellSkillPrompt)
+            {
                 foreach (var item in items) item!.AsObject().Remove("quote");
-            content = new() { ["state"] = "extracted", ["items"] = items };
+                content = new() { ["items"] = items };
+            }
+            else content = new() { ["state"] = "extracted", ["items"] = items };
         }
         else if (operation == "knowledgeDraft") content = new() { ["sections"] = new JsonArray(Dse.Domain.KnowledgeSummary.Fields.Select(f => (JsonNode)new JsonObject
         { ["field"] = f, ["text"] = f == "attempts" ? input["evidence"]![0]!["text"]!.DeepClone() : "不明（ダミー下書き・要確認）", ["basis"] = f == "attempts" ? "participant_report" : "unknown", ["evidenceIds"] = Dse.Domain.RecordJson.Array(f == "attempts" ? evidenceIds.Take(1) : []) }).ToArray()) };
         else if (operation == "rerank") content = new() { ["items"] = new JsonArray(input["candidates"]!.AsArray().Select(x => (JsonNode)new JsonObject
         {
-            ["candidateId"] = x!["id"]!.DeepClone(), ["reason"] = input["groundingPolicy"] is null ? "Dummy fixture" : x["evidence"]![0]!["text"]!.DeepClone(),
+            ["candidateId"] = x!["id"]!.DeepClone(),
             ["evidenceIds"] = new JsonArray(x["evidence"]!.AsArray().Select(e => e!["id"]!.DeepClone()).ToArray())
         }).ToArray()) };
         else
@@ -74,10 +88,12 @@ public sealed class MockAiTransport : IAiTransport
             content = operation == "summarize" ? item : new() { ["items"] = new JsonArray(input["evidence"]!.AsArray().Select(e => (JsonNode)new JsonObject
             { ["text"] = e!["text"]!.DeepClone(), ["evidenceIds"] = Dse.Domain.RecordJson.Array([e["id"]!.GetValue<string>()]) }).ToArray()) };
         }
-        return Task.FromResult(new AiWireResponse(new()
+        return Reply(content);
+
+        Task<AiWireResponse> Reply(JsonObject value) => Task.FromResult(new AiWireResponse(new()
         {
             ["model"] = model.ModelId, ["choices"] = new JsonArray(new JsonObject
-            { ["finish_reason"] = "stop", ["message"] = new JsonObject { ["content"] = content.ToJsonString() } })
+            { ["finish_reason"] = "stop", ["message"] = new JsonObject { ["content"] = value.ToJsonString() } })
         }, new(0, 0, false)));
     }
 }

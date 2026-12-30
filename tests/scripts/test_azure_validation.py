@@ -53,9 +53,10 @@ class ValidationTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, json.dumps(value), "never-store")
 
         with patch.object(validation.subprocess, "run", side_effect=run):
-            checks = validation.preflight("sub", "japaneast", "japaneast")
+            checks = validation.preflight("sub", "japaneast")
         self.assertTrue(all("--subscription" in c and c[c.index("--subscription") + 1] == "sub" for c in calls))
         self.assertFalse(any(x in c for c in calls for x in ("create", "register", "set", "start", "get-access-token")))
+        self.assertNotIn("cognitiveservices", str(calls).lower())
         self.assertEqual(next(c for c in checks if c["id"] == "provider-Microsoft.App")["status"], "failed")
         self.assertNotIn("never-store", json.dumps(checks))
 
@@ -181,7 +182,7 @@ class ValidationTests(unittest.TestCase):
                 else: value = []
                 return subprocess.CompletedProcess(command, 0, json.dumps(value), "")
             with self.subTest(present=present), patch.object(validation.subprocess, "run", side_effect=run):
-                checks = validation.preflight("sub", "japaneast", "japaneast", "dse-environment-vnet-jpe")
+                checks = validation.preflight("sub", "japaneast", "dse-environment-vnet-jpe")
             self.assertEqual(next(c for c in checks if c['id'] == 'app-quota')['status'], expected)
 
     def test_malformed_environment_type_is_failed_without_raw_payload(self):
@@ -211,18 +212,17 @@ class ValidationTests(unittest.TestCase):
             run.assert_not_called()
             self.assertEqual(path.read_text(), original)
 
-    def test_preflight_reports_successful_reads_without_accepting_model_or_permissions(self):
+    def test_preflight_reports_successful_azure_reads_without_ai_access(self):
         def run(command, **kwargs):
             if command[1:3] == ["account", "show"]: value = {"id": "sub", "tenantId": "tenant", "state": "Enabled"}
             elif command[1:3] == ["group", "exists"]: value = True
             elif command[1:3] == ["provider", "show"]: value = {"namespace": command[command.index("--namespace") + 1], "registrationState": "Registered"}
             elif command[1:3] == ["resource", "list"]: value = [{"name": "dummy", "type": "dummy", "location": "japaneast"}]
             elif command[1] == "rest": value = {"value": [{"name": {"value": "ManagedEnvironmentCount"}, "currentValue": 0, "limit": 5}]} if "/usages?" in command[command.index("--url") + 1] else {"value": [{"actions": ["*"], "notActions": [], "dataActions": [], "notDataActions": []}]}
-            elif "usage" in command: value = [{"name": {"value": "quota"}, "currentValue": 1, "limit": 10, "unit": "Count"}]
-            else: value = [{"kind": "OpenAI", "model": {"name": "dummy", "version": "v1", "skus": [{"name": "Standard"}]}}]
+            else: self.fail(f"Unexpected Azure command: {command}")
             return subprocess.CompletedProcess(command, 0, json.dumps(value), "")
         with patch.object(validation.subprocess, "run", side_effect=run):
-            checks = validation.preflight("sub", "japaneast", "japaneast")
+            checks = validation.preflight("sub", "japaneast")
         self.assertTrue(all(c["status"] == "passed" for c in checks))
         self.assertIn("resource-inventory", [c["id"] for c in checks])
 
@@ -247,7 +247,7 @@ class ValidationTests(unittest.TestCase):
                 else: value = []
                 return subprocess.CompletedProcess(command, 0, json.dumps(value), "")
             with self.subTest(existing=existing), patch.object(validation.subprocess, "run", side_effect=run):
-                checks = validation.preflight("sub", "japaneast", "japaneast")
+                checks = validation.preflight("sub", "japaneast")
             self.assertEqual(next(c for c in checks if c["id"] == "app-quota")["status"], expected)
 
     def test_bad_json_is_failed_without_echoing_payload(self):
@@ -286,6 +286,6 @@ class ValidationTests(unittest.TestCase):
             with patch.object(sys,'argv',argv),patch.object(validation,'revision',return_value=('a'*40,True)), \
                     patch.object(validation,'preflight',return_value=[]) as read,patch('sys.stdout'):
                 self.assertEqual(validation.main(),0)
-            read.assert_called_once_with('sub','japaneast','japaneast','dse-environment-vnet-jpe')
+            read.assert_called_once_with('sub','japaneast','dse-environment-vnet-jpe')
             target=json.loads((Path(folder)/'new-preflight/report.json').read_text())['target']
             self.assertEqual((target['app'],target['environment']),('dse-api-vnet','dse-environment-vnet-jpe'))

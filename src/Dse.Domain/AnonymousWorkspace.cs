@@ -6,7 +6,11 @@ namespace Dse.Domain;
 // to the operation/room; none is an employee, principal, source or Cosmos ID.
 public sealed record AnonymousWorkspaceCapabilities(string ContractVersion, bool Available,
     bool StructuredIdentifiersRemoved, bool RoomLocalAliases, bool OpaqueOperationIds,
-    bool FreeTextAnonymized, string LegacyApiIsolation, string ProcessingMode);
+    bool FreeTextAnonymized, string LegacyApiIsolation, string ProcessingMode)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CandidateSearchModel { get; init; }
+}
 public sealed record AnonymousWorkspacePage<T>(T[] Items, string? ContinuationToken = null);
 public sealed record AnonymousWorkspaceAlias(string AliasId, string AliasLabel, bool IsSelf);
 public sealed record AnonymousWorkspaceChallenge(string Id, string? RoomId, string Title, string Summary,
@@ -20,7 +24,23 @@ public sealed record AnonymousWorkspaceMessage(string Id, string RoomId, string 
     string AuthorAliasId, string AuthorAliasLabel, bool IsSelf, int Sequence, string DeliveryState, string CitationState,
     string? ClientMessageId);
 public sealed record AnonymousWorkspaceMessages(AnonymousWorkspaceMessage[] Items, int LastSequence, string? ContinuationToken);
-public sealed record AnonymousWorkspaceCandidate(string Token, string AliasLabel, string[] MatchingRoutes);
+public sealed record AnonymousWorkspaceCandidate(string Token, string AliasLabel, string[] MatchingRoutes)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AnonymousMatchSummary? Match { get; init; }
+}
+public sealed record AnonymousMatchSummary(string Relevance, string Role, string PeriodBand, string? Topic)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Activity { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Confidence { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? Support { get; init; }
+}
+public sealed record AnonymousCandidateResults(AnonymousWorkspaceCandidate[] Items, string Mode);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AnonymousCandidateSearch([property: JsonRequired] bool UseOpenAi);
 public sealed record AnonymousWorkspaceMutation(string Id, string Status, string? RoomId);
 public sealed record AnonymousWorkspaceSection(string Field, string Text, string Basis, string[] EvidenceIds);
 public sealed record AnonymousWorkspaceConsent(int Version, bool Publication, bool Analysis, bool IsSelf);

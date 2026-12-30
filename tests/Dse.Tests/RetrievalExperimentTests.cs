@@ -68,6 +68,18 @@ public class RetrievalExperimentTests
     }
 
     [Fact]
+    public void OpenAiComparisonBindsReasonToTheFirstSelectedExcerpt()
+    {
+        var unit = Unit("u", "p", .9, .1) with { SourceRefs = [new("e1", "", "", "開発"), new("e2", "", "", "保守の経験はない")] };
+        Candidate[] candidates = [new("p", "person", "p", [], [unit], 1, .9, 0)];
+        var response = new ComparisonResponse("q", RerankComparisons.CandidateHash(candidates), JevEvaluation.OpenAiModel,
+            RerankComparisons.OpenAiPrompt, 1000, false, "original", 1, "success", [new("p", ["e2", "e1"], "保守の経験はない")]);
+        Assert.Equal(new[] { "p" }, RerankComparisons.Validate(response, candidates));
+        foreach (var text in new[] { "開発", "保守の経験" })
+            Assert.Throws<ArgumentException>(() => RerankComparisons.Validate(response with { Items = [new("p", ["e2", "e1"], text)] }, candidates));
+    }
+
+    [Fact]
     public void ComparisonRunSeparatesSearchRerankAndTruncationFailuresAndBothKValues()
     {
         var unit = Unit("u", "a", .9, .1);

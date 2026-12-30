@@ -76,6 +76,39 @@ public class ChatAssistanceTests
         Assert.Equal(1, r.Ai.Rankings);
     }
     [Fact]
+    public async Task Knowledge_draft_after_case_post_uses_only_human_messages_and_outcome_as_evidence()
+    {
+        var r = await Setup();
+        var human = await Send(r);
+        r.Time.Now += TimeSpan.FromSeconds(6);
+        Assert.Equal("posted", await r.Assist.ProcessAsync(human, default));
+        var aiPost = Assert.Single(await History(r), m => m.Text("authorType") == "ai");
+        var actor = IdentityResolver.Demo;
+        var fence = new AccessFence(r.Repo);
+        using var ai = new AiService(r.Config, r.Repo, new(r.Repo), fence, new(r.Store, r.Time), MockAiTransport.Instance, r.Time);
+        var knowledge = new KnowledgeService(r.Repo, r.Store, r.Chat, fence, ai, ai, new(r.Config), r.Config, r.Time);
+        var session = await r.Chat.SessionAsync(actor, r.Sid, default);
+        var state = await knowledge.ChangeAsync(actor, r.Sid, "outcome", "save-outcome-0001", session.ETag,
+            new JsonObject { ["resolution"] = "resolved", ["result"] = "確認表を作成した" }, default);
+        var draft = await knowledge.GenerateAsync(actor, r.Sid, "draft-knowledge-0001", state.Text("sessionEtag"), default);
+        var outcomeId = r.Sid + ":outcome";
+        Assert.Equal(new[] { human.MessageId, outcomeId }, draft.Strings("evidenceIds"));
+        var sections = draft["sections"]!.DeepClone().AsArray();
+        var attempts = sections.Single(s => s!["field"]!.GetValue<string>() == "attempts")!.AsObject();
+        Assert.Equal(human.MessageId, Assert.Single(attempts.Strings("evidenceIds")));
+        var result = sections.Single(s => s!["field"]!.GetValue<string>() == "result")!.AsObject();
+        result["basis"] = "participant_report";
+        result["text"] = "確認表を作成した";
+        var edit = new JsonObject { ["sections"] = sections, ["scopeIds"] = RecordJson.Array(["demo"]) };
+        result["evidenceIds"] = RecordJson.Array([aiPost.Text("id")]);
+        var error = await Assert.ThrowsAsync<DomainException>(() =>
+            knowledge.ChangeAsync(actor, r.Sid, "edit", "edit-ai-post-0001", draft.Text("etag"), edit, default));
+        Assert.Equal("UNGROUNDED_SUMMARY", error.Code);
+        result["evidenceIds"] = RecordJson.Array([outcomeId]);
+        var edited = await knowledge.ChangeAsync(actor, r.Sid, "edit", "edit-outcome-0001", draft.Text("etag"), edit, default);
+        Assert.True(JsonNode.DeepEquals(sections, edited["sections"]));
+    }
+    [Fact]
     public async Task Rapid_messages_coalesce_and_same_case_and_topic_are_suppressed()
     {
         var r = await Setup(); var first = await Send(r); var last = await Send(r);

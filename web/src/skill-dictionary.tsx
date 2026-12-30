@@ -70,7 +70,7 @@ export function SkillDictionary({config}:{config:AppConfig}){
  const allowed=selected&&['pending','deferred','matched'].includes(selected.state);
  const canSave=selected&&dictionary&&!busy&&!uncertain&&reason.trim()&&(action==='merge'?selected.conceptId&&target&&target!==selected.conceptId:allowed)&&(action==='new'?standard.trim()&&definition.trim()&&boundary.trim():action==='alias'?target:true);
  return <div className="skill-dictionary"><h1>共通技能辞書と候補レビュー</h1>
- {config.mode==='Demo'&&<p className="note">ローカルの仮データ検証画面です。実AIの精度評価ではありません。</p>}
+ {config.mode==='Demo'&&<p className="note">{config.openAiLive && !isDemo ? 'AI 提案は原文と辞書を OpenAI API に送信します（有料）。' : 'ローカルの仮データ検証画面です。実AIの精度評価ではありません。'}</p>}
  <p>原文と文脈を確認し、人が辞書を育てます。辞書登録は人物経験の認定・公開ではありません。正解データと既存の検索語も変更しません。</p>
  {isDemo?<p>操作用デモ：変更は自分のメモリ内だけに保存します。</p>:<p><a href="/skill-demo.html">以前の架空2資料で辞書承認と検索を試す</a></p>}
  {isDemo&&<p>1時間、またはサーバーの停止・再起動で終了します。<a href="/skill-demo.html">操作用デモを開き直す</a></p>}

@@ -190,6 +190,7 @@ public sealed class IngestionRetry(IPrimaryRepository repository, AccessFence fe
                     var next = Jobs.Create(doc.Value, job.Value.Text("jobType"), now); next["supersedesJobId"] = id;
                     var recoveredId = next.Text("id");
                     doc.Value[job.Value.Text("jobType") == "enrichment" ? "enrichmentJobId" : "projectionJobId"] = recoveredId;
+                    if (job.Value.Text("jobType") == "enrichment") doc.Value["aiState"] = "queued";
                     List<RecordWrite> recovery = [RecordWrite.Create(next), RecordWrite.Replace(doc.Value, doc.ETag)];
                     if (job.Value.Text("status") == "processing")
                     {
@@ -207,7 +208,8 @@ public sealed class IngestionRetry(IPrimaryRepository repository, AccessFence fe
                 {
                     var next = Jobs.Create(doc.Value, "ingestion", now); next["supersedesJobId"] = id;
                     nextId = next.Text("id"); writes.Add(RecordWrite.Create(next));
-                    version.Value["jobId"] = nextId; version.Value["status"] = "queued"; doc.Value["status"] = "queued";
+                    version.Value["jobId"] = nextId; version.Value["status"] = "queued";
+                    doc.Value["ingestionJobId"] = nextId; doc.Value["status"] = "queued";
                     writes.Add(RecordWrite.Replace(version.Value, version.ETag)); writes.Add(RecordWrite.Replace(doc.Value, doc.ETag));
                 }
                 else

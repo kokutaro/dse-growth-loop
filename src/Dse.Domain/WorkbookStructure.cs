@@ -16,14 +16,17 @@ public interface IWorkbookStructurer
 public static class WorkbookRules
 {
     public const string Version = "workbook-context-v3";
-    public const string CellSkillPrompt = "specific-skills-cell-v7";
+    public const string BatchVersion = "workbook-batch-v3";
+    public const string DomainPrompt = "workbook-domain-v2";
+    public const string CellSkillPrompt = "specific-skills-cell-v11";
+    public const int MaxSkillLabelLength = 32;
     /// <summary>原文セル全文を引用する保存契約。抽出プロンプトの更新とは分離する。</summary>
     public const string CellQuotePolicy = "specific-skills-cell-v1";
     public const int MaxEvidence = 100;
     public static void Validate(WorkbookStructure result, IReadOnlyCollection<string> evidenceIds, bool synthetic)
     {
-        if (result.Sections is null || result.Sections.Length is < 1 or > 20 ||
-            result.Sections.Any(s => s is null || s.Kind is not ("project" or "context") || s.EvidenceIds is null || s.EvidenceIds.Length == 0))
+        if (result.Sections is not { Length: > 0 } ||
+            result.Sections.Any(s => s is null || s.Kind is not ("project" or "context") || s.EvidenceIds is not { Length: > 0 and <= MaxEvidence }))
             throw new ArgumentException("Invalid workbook sections");
         if (result.Sections.Any(s => s.Precision is not ("unknown" or "month" or "day") || s.EndState is not (null or "dated" or "ongoing" or "unknown") ||
             s.Kind=="context" && (s.EndState is "dated" or "ongoing") ||

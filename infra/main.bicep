@@ -3,19 +3,15 @@ targetScope = 'subscription'
 @allowed(['dse-growth-loop-rg'])
 param resourceGroupName string = 'dse-growth-loop-rg'
 param location string = 'japaneast'
-param foundryLocation string = location
 param deployApplications bool = false
 param imageTag string = 'initial'
 param entraTenantId string = ''
 param entraClientId string = ''
 @maxLength(1)
 param allowedObjectIds array = []
-param modelName string = ''
-param modelVersion string = ''
-param modelDeploymentName string = ''
-param modelSku string = 'GlobalStandard'
-@minValue(1)
-param modelCapacity int = 1
+// Key Vault の版 ID のみ。空なら OpenAI の秘密を注入しない。
+@maxLength(32)
+param openAiSecretVersion string = ''
 
 param deployIngestionWorker bool = false
 // 配置も手動分析の実行も別承認。定期トリガーは定義しない。
@@ -24,8 +20,7 @@ param runtimeSettings array = [
   { name: 'AiUsage__Stopped', value: 'true' }
   { name: 'AiUsage__MaxInputTokens', value: '10240' }
   { name: 'AiUsage__MaxOutputTokens', value: '4096' }
-  { name: 'Foundry__OutputLimit', value: '4096' }
-  { name: 'Jev__OutputLimit', value: '4096' }
+  { name: 'OpenAI__OutputLimit', value: '4096' }
   { name: 'Operations__AnalysisMode', value: 'Manual' }
   { name: 'Operations__RecoveryMode', value: 'Manual' }
   { name: 'Operations__WarmupEnabled', value: 'false' }
@@ -64,12 +59,6 @@ module foundation 'modules/foundation.bicep' = {
   scope: rg
   params: {
     location: location
-    foundryLocation: foundryLocation
-    modelName: modelName
-    modelVersion: modelVersion
-    modelDeploymentName: modelDeploymentName
-    modelSku: modelSku
-    modelCapacity: modelCapacity
     approvedMonthlyBudgetJpy: approvedMonthlyBudgetJpy
     budgetEmails: budgetEmails
     budgetStartDate: budgetStartDate
@@ -102,13 +91,12 @@ module apps 'modules/apps.bicep' = if (deployApplications) {
     cosmosEndpoint: foundation.outputs.cosmosEndpoint
     storageName: foundation.outputs.storageName
     keyVaultUri: foundation.outputs.keyVaultUri
-    foundryEndpoint: foundation.outputs.foundryEndpoint
+    openAiSecretVersion: openAiSecretVersion
     applicationInsightsConnectionString: foundation.outputs.applicationInsightsConnectionString
     imageTag: imageTag
     entraTenantId: entraTenantId
     entraClientId: entraClientId
     allowedObjectIds: allowedObjectIds
-    modelDeploymentName: modelDeploymentName
   }
 }
 
@@ -116,5 +104,4 @@ output resourceGroup string = rg.name
 output registryName string = foundation.outputs.registryName
 output keyVaultUri string = foundation.outputs.keyVaultUri
 output cosmosEndpoint string = foundation.outputs.cosmosEndpoint
-output foundryEndpoint string = foundation.outputs.foundryEndpoint
 output apiUrl string = deployApplications ? apps!.outputs.apiUrl : ''

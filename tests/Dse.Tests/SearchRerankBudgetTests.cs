@@ -30,7 +30,7 @@ public class SearchRerankBudgetTests
     public void Long_ID_candidates_fit_total_budget_without_dropping_candidates(int count)
     {
         var input = Input(count); var originals = input.DeepClone(); List<EvidenceCut> cuts = [];
-        var body = SearchRerankBudget.Prepare(MockAiTransport.Model("rerank"), input, 3000, 16000, 1200, cuts);
+        var body = SearchRerankBudget.Prepare(MockAiTransport.Model, input, 3000, 16000, 1200, cuts);
         Assert.True(Encoding.UTF8.GetByteCount(SearchRerankBudget.Serialize(body)) + 256 <= 16000);
         var sent = JsonNode.Parse(body["messages"]![1]!["content"]!.GetValue<string>())!;
         Assert.Equal(count, sent["candidates"]!.AsArray().Count);
@@ -48,7 +48,7 @@ public class SearchRerankBudgetTests
     [Fact]
     public void Fixed_overhead_that_cannot_fit_is_rejected()
     {
-        Assert.Throws<AiException>(() => SearchRerankBudget.Prepare(MockAiTransport.Model("rerank"), Input(), 3000, 1000, 1200, []));
+        Assert.Throws<AiException>(() => SearchRerankBudget.Prepare(MockAiTransport.Model, Input(), 3000, 1000, 1200, []));
     }
 
     [Fact]
@@ -79,13 +79,24 @@ public class SearchRerankBudgetTests
                     Assert.Equal(c["originalBytes"]!.GetValue<int>(), Encoding.UTF8.GetByteCount(text));
                     return (JsonNode)new JsonObject { ["id"] = c["evidenceId"]!.DeepClone(), ["text"] = text };
                 }).ToArray());
-                return (JsonNode)new JsonObject { ["id"] = candidateId, ["entityType"] = source["entityType"]!.DeepClone(),
-                    ["role"] = "役割・期間は未確認（再構成の固定メタデータ）", ["period"] = null, ["evidence"] = evidence };
+                return (JsonNode)new JsonObject
+                {
+                    ["id"] = candidateId,
+                    ["entityType"] = source["entityType"]!.DeepClone(),
+                    ["role"] = "役割・期間は未確認（再構成の固定メタデータ）",
+                    ["period"] = null,
+                    ["evidence"] = evidence
+                };
             }).ToArray());
-            var input = new JsonObject { ["text"] = questions[rows[runId]], ["evidence"] = new JsonArray(), ["candidates"] = candidates,
-                ["groundingPolicy"] = "Reason must be an exact contiguous quotation from one cited evidence text. Omit unsuitable candidates; an empty items array means all unsuitable. Do not infer missing role or dates." };
+            var input = new JsonObject
+            {
+                ["text"] = questions[rows[runId]],
+                ["evidence"] = new JsonArray(),
+                ["candidates"] = candidates,
+                ["groundingPolicy"] = "Reason must be an exact contiguous quotation from one cited evidence text. Omit unsuitable candidates; an empty items array means all unsuitable. Do not infer missing role or dates."
+            };
             List<EvidenceCut> cuts = [];
-            var body = SearchRerankBudget.Prepare(MockAiTransport.Model("rerank") with { Deployment = "dse-luna6-eval" }, input, 3000, 16000, 1200, cuts);
+            var body = SearchRerankBudget.Prepare(MockAiTransport.Model with { ModelId = "gpt-6-luna" }, input, 3000, 16000, 1200, cuts);
             var bytes = Encoding.UTF8.GetByteCount(SearchRerankBudget.Serialize(body)) + 256;
             Assert.True(bytes <= 16000);
             results.Add(new { RunId = runId, Candidates = candidates.Count, InputByteBound = bytes, EvidenceCuts = cuts.Count(c => c.SentBytes < c.OriginalBytes) });

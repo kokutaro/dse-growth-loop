@@ -1,4 +1,5 @@
 import { authSessionSignal, getToken, type AppConfig } from './auth';
+import { waitForReadAccess } from './access-busy';
 import {apiFetch as fetch} from './workflow-context';
 
 export type Api = <T>(path: string, method?: string, body?: unknown, key?: string, etag?: string) => Promise<T>;
@@ -24,15 +25,8 @@ export function workspaceApi(config: AppConfig, person: string, signal: AbortSig
       const response = await fetch(`/api/v1${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: lifecycle });
       const value = await response.json().catch(() => ({}));
       lifecycle.throwIfAborted();
-      if (method === 'GET' && response.status === 503 && value.code === 'ACCESS_BUSY' && attempt < 3) {
-        await new Promise<void>((resolve, reject) => {
-          lifecycle.throwIfAborted();
-          const cancel = () => { clearTimeout(timer); reject(lifecycle.reason); };
-          const timer = setTimeout(() => { lifecycle.removeEventListener('abort', cancel); resolve(); }, 200 * 2 ** attempt);
-          lifecycle.addEventListener('abort', cancel, { once: true });
-        });
-        continue;
-      }
+      if (method === 'GET' && response.status === 503 && value.code === 'ACCESS_BUSY' &&
+          value.retryable !== false && await waitForReadAccess(attempt, lifecycle)) continue;
       if (!response.ok) throw new WorkspaceError(response.status, value.code ?? 'CONNECTION_FAILED');
       return { ...value, ...(response.headers.get('ETag') ? { etag: response.headers.get('ETag') } : {}) } as T;
     }
@@ -54,6 +48,7 @@ export async function readPages<T>(api: Api, path: string) {
 }
 export function friendlyError(error: unknown) {
   if (error instanceof WorkspaceError) {
+    if (error.status === 503 && error.code === 'ACCESS_BUSY') return 'ほかの処理が続いています。しばらく待ってから「最新の状態を読み込む」を押してください。';
     if (error.code === 'IDENTIFYING_CONTENT') return '氏名・連絡先・識別情報を含むため保存していません。匿名の内容に修正してください。';
     if (error.code === 'SEARCH_CONDITIONS_REQUIRED') return '相談の分野や具体的なキーワードを追加し、候補を再確認してください。';
     if (error.code === 'ANALYSIS_RECOVERY_REQUIRED') return '中断した分析の停止確認と復旧が必要です。新しい分析は開始していません。';
@@ -65,7 +60,20 @@ export function friendlyError(error: unknown) {
   return '接続または保存を確認できませんでした。入力は保持しています。再試行してください。';
 }
 
-export type WorkspaceCapabilities = { contractVersion: string; available: boolean; structuredIdentifiersRemoved: boolean; roomLocalAliases: boolean; opaqueOperationIds: boolean; freeTextAnonymized: boolean; legacyApiIsolation: string; processingMode: string };
+export type WorkspaceCapabilities = { contractVersion: string; available: boolean; structuredIdentifiersRemoved: boolean; roomLocalAliases: boolean; opaqueOperationIds: boolean; freeTextAnonymized: boolean; legacyApiIsolation: string; processingMode: string; candidateSearchModel?: string };
+export type AnonymousMatch = {
+  relevance: 'direct' | 'related' | 'inferred' | 'listed';
+  confidence?: 'high' | 'moderate';
+  support?: ('projectWork' | 'acquiredSkill' | 'multipleProjects')[];
+  role: 'lead' | 'contributor' | 'assisted' | 'unknown';
+  periodBand: 'underThreeMonths' | 'threeToSixMonths' | 'sixToTwelveMonths' | 'oneToTwoYears' | 'twoYearsPlus' | 'unknown';
+  topic?: string | null;
+  activity?: 'design' | 'implementation' | 'testing' | 'operations';
+};
+export type CandidateResults = {
+  items: { token: string; aliasLabel: string; matchingRoutes: string[]; match?: AnonymousMatch }[];
+  mode?: 'noSources' | 'cached' | 'mixed' | 'openai';
+};
 export type Challenge = { id: string; roomId: string | null; title: string; summary: string; status: string; isOwner: boolean; etag: string };
 export type InvitationRow = { id: string; challengeId: string; roomId: string | null; title: string; summary: string; status: string; isOwner: boolean; aliasId: string; aliasLabel: string; etag: string };
 export type RoomRow = { id: string; challenge: Challenge; status: string; aiAssistance: string; isOwner: boolean; participantCount: number; participants: { aliasId: string; aliasLabel: string; isSelf: boolean }[]; etag: string; participation?: InvitationRow };

@@ -17,7 +17,7 @@
 
 - 共有PR基盤は本番と別の `dse-growth-loop-preview-rg / dse-preview-environment`。`infra/preview-foundation.bicep` は手動準備用で、CDから実行しない。
 - PR専用の資源は **Container App 1個**：`dse-pr-1379060968-<PR番号>`。repository ID・PR番号・controller版・head SHA・48時間後の点検期限をタグに記録する。`infra/preview.bicep` はIncrementalでこの1資源だけを宣言する。
-- `Data__Mode=Demo` と `/tmp/<PRアプリ名>` のローカル正本・ファイル・キューを使う。API内のDemo用Workerが同じローカルキューを扱う。独立したAzure Worker、Cosmos、Storage、Key Vault、Foundry、本番の接続先や主体は配備しない。
+- `Data__Mode=Demo` と `/tmp/<PRアプリ名>` のローカル正本・ファイル・キューを使う。API内のDemo用Workerが同じローカルキューを扱う。独立したAzure Worker、Cosmos、Storage、Key Vault、OpenAI API キー、本番の接続先や主体は配備しない。
 - イメージpull専用の `dse-preview-pull` にACR読取だけを付与する。アプリには `identitySettings.lifecycle=None` として渡し、実行中のコンテナへIdentityを公開しない。[Azure公式のpull専用設定](https://learn.microsoft.com/en-us/azure/container-apps/managed-identity#control-managed-identity-availability)を参照。
 - AIは `Mock / Stopped=true / LiveOptIn=false`。PR画面は公開の架空データ専用で、実データを投入しない。自動分類は停止既定、Mockの分類回帰は通常CIで確認する。scaleは0〜1。再起動・更新・scale-inでPR内のデータはリセットされ得る。
 

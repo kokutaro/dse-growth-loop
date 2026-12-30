@@ -69,6 +69,7 @@ public sealed class KnowledgeService(IPrimaryRepository repository, IRecordStore
         return session.Strings("originalParticipantIds").Concat(session.Strings("participantIds"))
             .Concat(page.Items.Where(p => p.Value.Text("status") is "accepted" or "left").Select(p => p.Value.Text("personId"))).Distinct().ToArray();
     }
+    internal const string DraftPrompt = "knowledge-draft-v2";
     private static void ValidateSections(KnowledgeSummary summary, HashSet<string> evidence)
     {
         if (summary.Sections is null || summary.Sections.Length != 6 || !summary.Sections.Select(x => x?.Field).ToHashSet().SetEquals(KnowledgeSummary.Fields) ||
@@ -95,7 +96,7 @@ public sealed class KnowledgeService(IPrimaryRepository repository, IRecordStore
             if (message.Value.Text("authorType") == "human") messageIds.Add(message.Value.Text("id"));
         }
         var ids = messageIds.Append(outcome.Value.Text("id")).ToArray();
-        var result = await drafter.DraftAsync(new(a, "draft-" + ConversationService.Hash(sid + key), "knowledge-draft-v1", Retriever.TaxonomyVersion,
+        var result = await drafter.DraftAsync(new(a, "draft-" + ConversationService.Hash(sid + key), DraftPrompt, Retriever.TaxonomyVersion,
             session.Value.Number("sourceVersion"), [], [], sid) { ConversationEvidenceIds = ids }, ct);
         if (result.Status != AiStatus.Succeeded || result.Value is null) throw new DomainException(422, result.Status == AiStatus.BudgetStopped ? "AI_BUDGET_STOPPED" : "AI_DRAFT_FAILED");
         ValidateSections(result.Value, ids.ToHashSet());

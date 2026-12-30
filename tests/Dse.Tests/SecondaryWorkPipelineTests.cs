@@ -24,7 +24,7 @@ public sealed class SecondaryWorkPipelineTests
         new AccessFence(h.Repo), ai, ai, new IdentityResolver(new ConfigurationBuilder().Build()),
         new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
             ["Data:Mode"] = "Demo", ["Ai:Mode"] = "Mock", ["Profile:SecondaryWorkFragments"] = enabled.ToString()
-        }).Build(), h.Clock);
+        }).Build(), h.Clock, ai);
     private static async Task<JsonObject> Import(IngestionHarness h, string text = Text)
     {
         var upload = await h.Upload(bytes: OfficeFixtures.Package(body: $"<w:p><w:r><w:t>{text}</w:t></w:r></w:p>"));
@@ -96,7 +96,7 @@ public sealed class SecondaryWorkPipelineTests
     }
 
     [Fact]
-    public async Task SecondaryFragmentLimitStopsBeforeClassificationAndPublication()
+    public async Task All_primary_and_secondary_fragments_publish_together_even_beyond_twenty()
     {
         using var h = new IngestionHarness(); var ai = new SecondaryAi(); var pipeline = Create(h, ai);
         var paragraphs = string.Concat(Enumerable.Range(0, 11).Select(i => $"<w:p><w:r><w:t>{Text}</w:t></w:r></w:p>"));
@@ -104,10 +104,12 @@ public sealed class SecondaryWorkPipelineTests
         await h.Processor.RunOnceAsync(default);
         var doc = (await h.Repo.ReadAsync(RecordPartition.Catalog("demo"), upload.Body!["documentId"]!.GetValue<string>(), default))!.Value;
         var before = await Units(h);
-        var error = await Assert.ThrowsAsync<DomainException>(() => pipeline.BuildAsync(Jobs.Create(doc, "enrichment", h.Clock.GetUtcNow()), default));
-        Assert.Equal("PROFILE_FRAGMENT_LIMIT", error.Code);
-        Assert.Empty(ai.Texts);
+        var plan = await pipeline.BuildAsync(Jobs.Create(doc, "enrichment", h.Clock.GetUtcNow()), default);
         Assert.Equal(before.Select(u => u.Id), (await Units(h)).Select(u => u.Id));
+        await pipeline.CommitAsync(plan, [], default);
+        var units = await Units(h);
+        Assert.Equal(23, units.Length); // 11 originals, 11 secondary fragments and one aggregate
+        Assert.Equal(11, units.Count(u => u.Summary.StartsWith("副業務", StringComparison.Ordinal)));
     }
 
     [Fact]
@@ -127,9 +129,41 @@ public sealed class SecondaryWorkPipelineTests
         Assert.DoesNotContain(units, u => u.Summary.StartsWith("副業務", StringComparison.Ordinal));
     }
 
-    internal sealed class SecondaryAi : ITextStructurer, IDecisionProvider
+    [Fact]
+    public async Task Secondary_projection_uses_only_grounded_skills_from_the_parent_without_an_extra_extraction()
+    {
+        using var h = new IngestionHarness(); var ai = new SecondaryAi(); var pipeline = Create(h, ai);
+        await pipeline.CommitAsync(await pipeline.BuildAsync(await Import(h), default), [], default);
+        var person = (await h.Repo.ReadAsync(RecordPartition.Catalog("demo"), "demo-person-01", default))!.Value;
+        async Task Verify()
+        {
+            var units = await Units(h);
+            var secondary = Assert.Single(units, u => u.UnitId.StartsWith("secondary-", StringComparison.Ordinal));
+            var skill = Assert.Single(secondary.SpecificSkills!.Items!);
+            Assert.Equal("提案範囲を合意した", skill.Raw);
+            Assert.Equal(Text, skill.Quote);
+            Assert.Equal(2, Assert.Single(units, u => u.UnitId == "demo-person-01").SpecificSkills!.Items!.Length);
+            Assert.Equal(Text, Assert.Single(ai.SkillInputs));
+        }
+        await Verify();
+        await pipeline.CommitAsync(await pipeline.BuildAsync(Jobs.Create(person, "projection", h.Clock.GetUtcNow()), default), [], default);
+        await Verify();
+    }
+
+    internal sealed class SecondaryAi : ITextStructurer, IDecisionProvider, IConcreteSkillExtractor
     {
         public List<string> Texts { get; } = [];
+        public List<string> SkillInputs { get; } = [];
+        public Task<AiResult<SpecificSkills>> ExtractSkillsAsync(AiContext context, string text, CancellationToken ct)
+        {
+            SkillInputs.Add(text);
+            SpecificSkill Skill(string raw) => new(raw, null, context.Evidence.Single().Id, Text)
+            {
+                Basis = "experience", ContentKind = "skill_statement"
+            };
+            return Task.FromResult(new AiResult<SpecificSkills>(AiStatus.Succeeded,
+                new(SpecificSkillRules.Version, "extracted", [Skill("機械設計"), Skill("提案範囲を合意した")]), "fake-skills", null));
+        }
         public Task<AiResult<StructuredText>> StructureAsync(AiContext context, string text, CancellationToken ct) =>
             Task.FromResult(new AiResult<StructuredText>(AiStatus.Succeeded, new([new(text, context.Evidence.Select(e => e.Id).ToArray())]), "fake-structure", null));
         public Task<AiResult<Decisions>> DecideAsync(AiContext context, string text, ChoiceQuestion[] choices, NoulQuestion[] nouls, CancellationToken ct)

@@ -5,7 +5,7 @@ export type SpecificSkills = {
   guardVersion?: string;
   rejectedItems?: { item: { raw: string; evidenceId: string; quote: string; participation?: string; basis?: string }; reason: string }[];
   state: "extracted" | "unknown" | "not_evaluated";
-  items: { raw: string; normalizationCandidate: string | null; evidenceId: string; quote: string; participation?: string; basis?: string; analysis?: SkillAnalysis }[] | null;
+  items: { raw: string; normalizationCandidate: string | null; evidenceId: string; quote: string; participation?: string; basis?: string; contentKind?: string; analysis?: SkillAnalysis }[] | null;
 };
 const contextNames: Record<string,string> = { experience: "経験として抽出", knowledge: "知識・学習", qualification: "資格", not_experience: "未実施・希望等", uncertain: "文脈未確定" };
 export function SkillDetails({ value }: { value?: SpecificSkills }) {

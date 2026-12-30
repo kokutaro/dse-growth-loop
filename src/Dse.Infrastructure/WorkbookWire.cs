@@ -8,6 +8,7 @@ namespace Dse.Infrastructure;
 public static class WorkbookWire
 {
     public const string Version="workbook-wire-v2";
+    internal const string SkillInstruction = "Read the complete source cells below as one section. Use sectionKind to distinguish project from non-project context.";
     public static (JsonObject Input, Dictionary<string,string> Map) Prepare(JsonObject input)
     {
         var copy = input.DeepClone().AsObject(); var map = new Dictionary<string,string>(); int i=0;
@@ -44,25 +45,15 @@ public static class WorkbookWire
         copy["cells"]=cells;copy.Remove("evidence");copy.Remove("candidates");copy["sheets"]=sheetNames;
         // The complete section text is already present once in evidence; no duplicated narrative.
         if(copy.Text("workbookPolicy")==WorkbookRules.CellSkillPrompt)
-            copy["text"]="Read the complete source cells below as one section. Use sectionKind to distinguish project from non-project context.";
+            copy["text"]=SkillInstruction;
         if(formats.Count>0)copy["formats"]=formats;
         copy["workbookWireVersion"]=Version; return(copy,map);
     }
-    public static string Serialize(JsonObject value) => value.ToJsonString(new System.Text.Json.JsonSerializerOptions {
-        Encoder=System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
-    internal static bool IsWorkbookRequest(JsonObject body)
-    {
-        if(body["state"]?["workbookWireVersion"]?.GetValue<string>()==Version)return true;
-        if(body["messages"] is not JsonArray messages || messages.Count<2)return false;
-        var content=messages[1]?["content"]?.GetValue<string>();
-        if(content is null)return false;
-        try{return JsonNode.Parse(content)?["workbookPolicy"]?.GetValue<string>() is WorkbookRules.Version or WorkbookRules.CellSkillPrompt;}
-        catch(System.Text.Json.JsonException){return false;}
-    }
+    public static string Serialize(JsonObject value) => AiCodecs.SerializeRequest(value);
     public static int RequestByteBound(AiModel model,string operation,JsonObject authoritativeInput,int outputTokens)
     {
         var (input,_)=Prepare(authoritativeInput);
-        return System.Text.Encoding.UTF8.GetByteCount(AiCodecs.SerializeRequest(AiCodecs.FoundryRequest(model,operation,input,outputTokens)))+256;
+        return System.Text.Encoding.UTF8.GetByteCount(AiCodecs.SerializeRequest(AiCodecs.OpenAiRequest(model,operation,input,outputTokens)))+256;
     }
     public static T Restore<T>(T result, IReadOnlyDictionary<string,string> map) => result switch
     {

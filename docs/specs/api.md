@@ -10,6 +10,7 @@
 |---|---|---|
 | POST upload | `/documents` | 不要。multipartの原本とJobを永続受付して202＋jobId |
 | GET status / evidence | `/documents/{documentId}`、`/documents/{documentId}/evidence` | Documentのstatus/activeVersionとETag。根拠は有効文書版のみ、古い版を暗黙表示しない |
+| GET pipeline | `/documents/{documentId}/pipeline` | 所有者またはoperatorが、現在の版の処理段階・Job・AI実行記録と、Excelの取得・処理件数を確認する |
 | GET / PATCH profile | `/people/{personId}` | PATCHはPersonのETag。experienceEditsを含む全体を本人の集約として競合検査 |
 | GET experiences | `/people/{personId}/experiences` | 本人のプロフィール詳細（閲覧scopeも検査）、ページング |
 | POST search | `/search` | 不要。queryとlimit。200で候補とrunId、再順位付け状態 |
@@ -39,18 +40,39 @@ POST/PATCH/PUTはすべて`Idempotency-Key`必須（自然文searchも有料再�
 
 | 項目 | 上限・拒否 |
 |---|---|
-| JSON body | 32KiB。413、どのフィールドも切り詰めて成功にしない |
+| JSON body | プロフィール訂正・確認の `PATCH /people/{personId}` は10MiB、その他は32KiB。超過時は413を返し、入力を切り詰めない |
 | upload | ファイル10MiB、1個、multipart overhead 64KiB。空ファイル400。docx/xlsxのみ。拡張子/MIME/コンテナ署名の不一致400 |
-| Open XML展開 | 展開合計50MiB、10,000エントリ、1エントリ50MiB、圧縮比100倍まで。マクロ、暗号化、埋込コード、パストラバーサルは拒否。外部リンクは追跡せず警告。受付後に判明した不正はJob.failed/INVALID_PACKAGE等（過大ならPAYLOAD_TOO_LARGE）。機械抽出120秒、最大3試行 |
+| Open XML展開 | 展開合計50MiB、10,000エントリ、1エントリ50MiB、圧縮比100倍、Excelの取得は50,000セルまで。マクロ、暗号化、埋込コード、パストラバーサルは拒否。外部リンクは追跡せず警告。受付後に判明した不正はJob.failed/INVALID_PACKAGE等（過大ならPAYLOAD_TOO_LARGE）。機械抽出120秒、最大3試行 |
 | query | 1〜2,000文字、空白のみは400。limit=1〜100、初期UIは20 |
 | title / displayName | 300 / 100文字 |
 | message / summary / evidence text | 8,000文字。複数フィールド合計でもbody上限を満たす |
 | feedback comment | 2,000文字、任意未入力はnull |
-| 配列 | scope20、Session参加者20、profile経験訂正20、通常ID/根拠100、分析入力100。Schemaに個別指定 |
+| 配列 | scope20、Session参加者20、分析入力100。Excelの根拠はAI呼び出し1回につき100件、各断片も100件まで。プロフィールの経験訂正はリクエストのサイズと各項目の上限を適用する |
 | レート | 主体単位search 30回/分、その他書込30回/分、GET120回/分、upload5回/分。429＋Retry-After。AI予算とは別のゲート |
 | AI | 月額承認、UTC日次費用/回数/トークン、停止フラグを毎実行確認。[費用契約](../development-cost-controls.md)を使用 |
 
 必須文字列の空白のみ、同じIDの重複、未知フィールド、NaN/Infinity、数値の文字列表現を拒否する。JSON Schemaのformat検査を有効にする。入出力の業務参照・確率合計・期間・公開確認条件は追加検証も必要。
+
+### Excel の分割処理と完了判定
+
+通常の Excel は、根拠が100件を超える場合、または各根拠の本文に区切り1文字を加えた合計が8,000文字を超える場合に、シートごとに分割する。構造化・分類・技能抽出の入力上限に合わせるため、1回の根拠数は100件を下回ることがある。バッチ数と断片数に固定の上限は設けない。全根拠が重複・欠落なく割り当てられたことを検証し、全件の保存が完了してから公開する。
+
+`GET /documents/{documentId}/pipeline` の `workbookCapture` は Excel の取得情報がない場合に `null` を返す。
+
+| 項目 | 意味 |
+|---|---|
+| `cellCount` | 空セルを含む取得セル数 |
+| `spanCount` | 取得したテキスト根拠の総数。長いセルを複数の根拠に分けた場合はその件数を数える |
+| `maxEvidence` | 構造化1回あたりの上限。100件 |
+| `structuredEvidenceCount` | 現行ジョブで構造化に成功した根拠IDの重複を除いた件数。処理中も進捗を返し、完了時は `processedEvidenceCount` と一致する |
+| `processedEvidenceCount` | 保存した全断片の根拠数の合計。完了時に `spanCount` と一致する |
+| `batchCount` | 保存した構造化結果のバッチ数。一括処理では1。分類や技能抽出の呼び出しは含まない |
+
+`aiState` が `complete` になるまで `processedEvidenceCount` と `batchCount` はともに0。`runs` は先頭100件までを返し、続きがあれば `moreRuns` を `true` にする。処理中の `structuredEvidenceCount` は現行ジョブの全ページから集計する。
+
+新規の分割処理では `workbookStructureVersion` に `workbook-batch-v3` を保存する。バッチ内の案件ラベルはその回に送った根拠の件数まで使える。分割した文書は、既存の `workbook-batch-v2` を含め、構造化の実行IDをバッチ順に `workbookStructureRunIds` へ記録する。一括処理では `workbook-context-v3` と単一の `workbookStructureRunId` を使う。
+
+通常の Excel を大量に処理するジョブでは、進捗が途絶えた時間が `Ingestion__ProcessingSeconds` の8倍（既定16分）に達するとタイムアウトする。AI呼び出しごとの期限は変わらない。合成テスト人物の資料は構造化1回、根拠100件、最大3断片（案件2件まで）の範囲で処理する。詳細は[Excel 全体の取込](../full-workbook-ingestion.md)を参照。
 
 ## ページング
 
@@ -90,7 +112,7 @@ GETの配列は`{items, continuationToken}`。`pageSize`は1〜100（省略20）
 | 検索200 budget_stopped | AI_BUDGET_STOPPED | 保存済み分布・語検索から返せる候補のみ表示。「AI処理停止中」を明記 |
 | 409／非同期失効 | SOURCE_REVOKED | 「参照元の公開状態が変わりました」。生成破棄、本文/引用を表示しない |
 
-Jev停止時に別AIへ自動切替しない。質問分類が利用できなければ手動条件検索・正規化語へ縮退する。Foundry停止時は一次候補を返せても再順位付け成功と記録しない。新規有料処理自体を受付けられなければ429、永続受付後の停止はJob状態で返す。失敗・該当なし・予算停止を同じ空配列表示にまとめない。
+OpenAI API 停止時に別AIへ自動切替しない。質問分類が利用できなければ手動条件検索・正規化語へ縮退する。再順位付けが停止した場合は一次候補を返せても再順位付け成功と記録しない。新規有料処理自体を受付けられなければ429、永続受付後の停止はJob状態で返す。失敗・該当なし・予算停止を同じ空配列表示にまとめない。
 
 Issue #6の実装・設定・失敗コード・回復手順は[Office文書取込](../document-ingestion.md)。原本取得 `/documents/{documentId}/original` と本人の登録先取得 `/upload-context` も認可必須。機械抽出はAI予算を消費しない。
 

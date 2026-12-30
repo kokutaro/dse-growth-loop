@@ -12,7 +12,14 @@ public sealed class IngestionProcessor(IPrimaryRepository repository, IIngestion
     OfficeExtractor extractor, IngestionOptions options, AccessFence fence, TimeProvider clock, ILogger<IngestionProcessor> logger, ProfilePipeline? profiles = null, JobNotifications? notifications = null, ChatAssistanceService? assistance = null,DemoWorkflows? workflows=null,WorkerTrialCheckpoints? trialCheckpoints=null)
 {
     private static readonly TimeSpan Visibility = TimeSpan.FromSeconds(60);
-    public async Task<bool> RunOnceAsync(CancellationToken ct)
+    // Only completed work refreshes the window. A queue heartbeat by itself
+    // must never keep stalled processing alive.
+    private TimeSpan WorkbookIdleTimeout => TimeSpan.FromSeconds(8 * options.ProcessingSeconds);
+    private const int SingleWindowSections = 20;
+    private static readonly AsyncLocal<Action<int, bool>?> CurrentProgress = new();
+    internal static void WorkbookProgress(int sectionCount = 0, bool split = false) => CurrentProgress.Value?.Invoke(sectionCount, split);
+
+    public async Task<bool> RunOnceAsync(CancellationToken ct, Action<TimeSpan>? extendCommand = null)
     {
         var delivery = await queue.ReceiveAsync(Visibility, ct);
         if (delivery is null) return false;
@@ -35,11 +42,11 @@ public sealed class IngestionProcessor(IPrimaryRepository repository, IIngestion
             try{context=await workflows.FromNoticeAsync(notice,ct);}
             catch(DomainException e)when(e.Status is 403 or 404)
             {logger.LogWarning("Discarding workflow notification without current authority {MessageId}",delivery.Id);await queue.DeleteAsync(delivery,ct);return true;}
-            return await Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<IngestionProcessor>(context.Services).ProcessDeliveryAsync(delivery,notice with{WorkflowId=null},ct);
+            return await Microsoft.Extensions.DependencyInjection.ServiceProviderServiceExtensions.GetRequiredService<IngestionProcessor>(context.Services).ProcessDeliveryAsync(delivery,notice with{WorkflowId=null},ct,extendCommand);
         }
-        return await ProcessDeliveryAsync(delivery,notice,ct);
+        return await ProcessDeliveryAsync(delivery,notice,ct,extendCommand);
     }
-    internal async Task<bool> ProcessDeliveryAsync(QueueDelivery delivery,QueueNotice notice,CancellationToken ct)
+    internal async Task<bool> ProcessDeliveryAsync(QueueDelivery delivery,QueueNotice notice,CancellationToken ct,Action<TimeSpan>? extendCommand = null)
     {
         if (notice.SessionId is not null)
         {
@@ -89,6 +96,14 @@ public sealed class IngestionProcessor(IPrimaryRepository repository, IIngestion
                 throw new DomainException(409, "LEASE_LOST");
             return current;
         }
+        // The caller holds gate so both the queue receipt and the job CAS are current.
+        async Task ExtendLease(TimeSpan duration, CancellationToken token)
+        {
+            var current = await Owned(token);
+            delivery = await queue.RenewAsync(delivery, duration, token);
+            current.Value["leaseUntil"] = clock.GetUtcNow() + duration;
+            await repository.CommitAsync(partition, [RecordWrite.Replace(current.Value, current.ETag)], token);
+        }
         async Task Renew()
         {
             try
@@ -100,10 +115,7 @@ public sealed class IngestionProcessor(IPrimaryRepository repository, IIngestion
                     await gate.WaitAsync(renewalStop.Token);
                     try
                     {
-                        var current = await Owned(renewalStop.Token);
-                        delivery = await queue.RenewAsync(delivery, Visibility, renewalStop.Token);
-                        current.Value["leaseUntil"] = clock.GetUtcNow() + Visibility;
-                        await repository.CommitAsync(partition, [RecordWrite.Replace(current.Value, current.ETag)], renewalStop.Token);
+                        await ExtendLease(Visibility, renewalStop.Token);
                     }
                     catch(Exception error){renewalStage.Failed(error);throw;}
                     finally { gate.Release(); }
@@ -120,18 +132,53 @@ public sealed class IngestionProcessor(IPrimaryRepository repository, IIngestion
             if (job.Value.Text("jobType") is "enrichment" or "projection")
             {
                 if (profiles is null) throw new DomainException(422, "PIPELINE_UNAVAILABLE");
-                var plan=await PipelineDiagnostics.DuringAsync("profile_build",()=>profiles.BuildAsync(job.Value,processing.Token));
+                var largeWorkbook = false;
+                var ordinaryWorkbook = false;
+                if (!SyntheticTestAccess.IsTest(job.Value))
+                {
+                    var source = await repository.ReadAsync(partition, job.Value.Text("aggregateId"), processing.Token)
+                        ?? throw new DomainException(409, "SOURCE_REVOKED");
+                    var projection = job.Value.Text("jobType") == "projection";
+                    var capture = source.Value["workbookCapture"] as JsonObject;
+                    ordinaryWorkbook = !SyntheticTestAccess.IsTest(source.Value) && source.Value.Text("generationParentId") == "" &&
+                        (projection || capture is not null);
+                    largeWorkbook = ordinaryWorkbook && (projection ? source.Value.Strings("experienceIds").Length > SingleWindowSections :
+                        capture!.Number("spanCount") > WorkbookRules.MaxEvidence);
+                }
+                void Progress(int sectionCount, bool split)
+                {
+                    processing.Token.ThrowIfCancellationRequested();
+                    // The former single-window size only determines the timeout policy.
+                    largeWorkbook |= split || sectionCount > SingleWindowSections;
+                    if (!largeWorkbook) return;
+                    jobDeadline.CancelAfter(WorkbookIdleTimeout);
+                    extendCommand?.Invoke(WorkbookIdleTimeout);
+                }
+                PipelinePlan plan;
+                var previousProgress = CurrentProgress.Value;
+                try
+                {
+                    CurrentProgress.Value = ordinaryWorkbook ? Progress : null;
+                    WorkbookProgress();
+                    using var audit = ordinaryWorkbook ? AiResultReceipts.BeginDelivery(repository, notice, owner) : null;
+                    plan=await PipelineDiagnostics.DuringAsync("profile_build",()=>profiles.BuildAsync(job.Value,processing.Token));
+                }
+                finally { CurrentProgress.Value = previousProgress; }
                 if(trialCheckpoints is not null)await trialCheckpoints.AfterBuildAsync(job.Value,processing.Token);
                 using var publishStage=PipelineDiagnostics.Measure("profile_publish");
                 await gate.WaitAsync(processing.Token);
                 try
                 {
+                    // Publication pins the job ETag while validating every source.
+                    // Cover this last bounded window without a competing renewal write.
+                    if (largeWorkbook) await ExtendLease(WorkbookIdleTimeout + Visibility, processing.Token);
                     var current = await Owned(processing.Token);
                     current.Value["status"] = "ready"; current.Value["resultId"] = plan.ResultId;
                     current.Value["leaseUntil"] = null; current.Value["leaseOwner"] = null;
                     current.Value["lastErrorCode"] = null;
                     current.Value["processingDiagnostics"]=diagnostics.Export();
                     await profiles.CommitAsync(plan, [RecordWrite.Replace(current.Value, current.ETag)], processing.Token);
+                    renewalStop.Cancel();
                 }
                 catch(Exception error){publishStage.Failed(error);throw;}
                 finally { gate.Release(); }
@@ -299,11 +346,13 @@ public sealed class IngestionProcessor(IPrimaryRepository repository, IIngestion
     }
     private async Task ForgetCompletedResultsAsync(string tenant,string jobId,CancellationToken ct)
     {
-        using var cleanup=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var idle = TimeSpan.FromSeconds(10);
+        using var cleanup=new CancellationTokenSource(idle);
         using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,cleanup.Token);
         // The job is already terminal. CAS-only payload erasure cannot authorize a new send;
         // cleanup failure must not poison the tenant's business/revocation fence.
-        try {await new AiResultReceipts(repository,clock).ForgetCompletedAsync(tenant,jobId,linked.Token);}
+        try {await new AiResultReceipts(repository,clock).ForgetCompletedAsync(tenant,jobId,linked.Token,
+            () => cleanup.CancelAfter(idle));}
         catch(Exception error) when(error is not OperationCanceledException||!ct.IsCancellationRequested)
         {logger.LogWarning("Completed job response cleanup deferred {JobId}",jobId);}
     }

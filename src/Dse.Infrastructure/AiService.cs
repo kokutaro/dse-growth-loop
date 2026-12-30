@@ -9,40 +9,45 @@ using Microsoft.Extensions.Logging;
 
 namespace Dse.Infrastructure;
 
-public sealed class AiService(IConfiguration config, IPrimaryRepository repository, SourceGuard guard,
+public sealed partial class AiService(IConfiguration config, IPrimaryRepository repository, SourceGuard guard,
     AccessFence fence, AiLedger ledger, IAiTransport transport, TimeProvider clock, ILogger<AiService>? logger = null) : IWorkbookStructurer, ITextStructurer, IConcreteSkillExtractor, IDecisionProvider, IReranker, ISummarizer, IKnowledgeDrafter, IDisposable
 {
     private readonly MemoryCache cache = new(new MemoryCacheOptions { SizeLimit = 128 });
     private sealed record Cached(byte[] Value, string RunId);
     public void Dispose() => cache.Dispose();
 
+    internal const string WorkbookInstruction = "Group every supplied source cell into project or non-project context, preserving all source IDs.";
     public Task<AiResult<WorkbookStructure>> StructureWorkbookAsync(AiContext context, CancellationToken ct) =>
-        RunAsync(context, "structureWorkbook", "Group every supplied source cell into project or non-project context, preserving all source IDs.", [], [],
-            (body, model, evidence, _) => AiCodecs.Workbook(AiCodecs.FoundryContent(body, model), evidence), ct);
+        RunAsync(context, "structureWorkbook", WorkbookInstruction, [], [],
+            (body, model, evidence, _) => context.PromptVersion == WorkbookRules.BatchVersion
+                ? AiCodecs.WorkbookBatch(AiCodecs.OpenAiContent(body, model), evidence)
+                : AiCodecs.Workbook(AiCodecs.OpenAiContent(body, model), evidence), ct);
     public Task<AiResult<KnowledgeSummary>> DraftAsync(AiContext context, CancellationToken ct) =>
-        RunAsync(context, "knowledgeDraft", "", [], [], (body, model, evidence, _) => AiCodecs.Knowledge(AiCodecs.FoundryContent(body, model), evidence), ct);
+        RunAsync(context, "knowledgeDraft", "", [], [], (body, model, evidence, _) => AiCodecs.Knowledge(AiCodecs.OpenAiContent(body, model), evidence), ct);
     public Task<AiResult<StructuredText>> StructureAsync(AiContext context, string text, CancellationToken ct) =>
         RunAsync(context, "structure", text, [], [], (body, model, evidence, _) => context.PromptVersion == ProfilePipeline.WordEvidencePromptVersion
-            ? AiCodecs.WordEvidence(AiCodecs.FoundryContent(body, model), evidence, text)
-            : AiCodecs.Structure(AiCodecs.FoundryContent(body, model), evidence), ct);
+            ? AiCodecs.WordEvidence(AiCodecs.OpenAiContent(body, model), evidence, text)
+            : AiCodecs.Structure(AiCodecs.OpenAiContent(body, model), evidence), ct);
     public Task<AiResult<SpecificSkills>> ExtractSkillsAsync(AiContext context, string text, CancellationToken ct) =>
-        RunAsync(context, "extractSkills", text, [], [], (body, model, evidence, _) => AiCodecs.Skills(AiCodecs.FoundryContent(body, model), evidence, context.PromptVersion == WorkbookRules.CellSkillPrompt,
+        RunAsync(context, "extractSkills", text, [], [], (body, model, evidence, _) => AiCodecs.Skills(AiCodecs.OpenAiContent(body, model), evidence, context.PromptVersion == WorkbookRules.CellSkillPrompt,
             context.PromptVersion is SpecificSkillRules.ContextPrompt or WorkbookRules.CellSkillPrompt), ct);
     public Task<AiResult<GroundedText>> SummarizeAsync(AiContext context, string text, CancellationToken ct) =>
-        RunAsync(context, "summarize", text, [], [], (body, model, evidence, _) => AiCodecs.Summary(AiCodecs.FoundryContent(body, model), evidence), ct);
+        RunAsync(context, "summarize", text, [], [], (body, model, evidence, _) => AiCodecs.Summary(AiCodecs.OpenAiContent(body, model), evidence), ct);
     public Task<AiResult<Ranking>> RerankAsync(AiContext context, string query, CancellationToken ct) =>
-        RunAsync(context, "rerank", query, [], [], (body, model, _, candidates) => AiCodecs.Rank(AiCodecs.FoundryContent(body, model), candidates), ct);
+        RunAsync(context, "rerank", query, [], [], (body, model, _, candidates) => AiCodecs.Rank(AiCodecs.OpenAiContent(body, model), candidates), ct);
     public Task<AiResult<Decisions>> DecideAsync(AiContext context, string text, ChoiceQuestion[] choices, NoulQuestion[] nouls, CancellationToken ct)
     {
         var ids = choices.Select(x => x.Id).Concat(nouls.Select(x => x.Id)).ToArray();
         if (ids.Length is < 1 or > 100 || ids.Any(x => !RecordJson.IsId(x)) || ids.Distinct().Count() != ids.Length ||
             choices.Any(x => string.IsNullOrWhiteSpace(x.Instructions) || x.Options.Count is < 2 or > 255 || x.Options.Any(p => !RecordJson.IsId(p.Key) || string.IsNullOrWhiteSpace(p.Value))) ||
             nouls.Any(x => string.IsNullOrWhiteSpace(x.Instructions))) throw new ArgumentException("Invalid AI questions");
-        return RunAsync(context, "decide", text, choices, nouls, (body, model, _, _) => AiCodecs.Decisions(body, model, choices, nouls,SkillChoiceMatching.IsVersion(context.PromptVersion)), ct);
+        return RunAsync(context, "decide", text, choices, nouls, (body, model, _, _) => AiCodecs.Decisions(body, model, choices, nouls,
+            SkillChoiceMatching.IsVersion(context.PromptVersion), workbookDomain: context.PromptVersion == WorkbookRules.DomainPrompt &&
+                context.WorkbookSectionKind is not null), ct);
     }
 
     private Task<AiResult<T>> RunAsync<T>(AiContext context, string operation, string text, ChoiceQuestion[] choices, NoulQuestion[] nouls,
-        Func<JsonObject, AiModel, HashSet<string>, IReadOnlyDictionary<string, HashSet<string>>, T> parse, CancellationToken ct)
+        Func<JsonObject, AiModel, HashSet<string>, JsonArray, T> parse, CancellationToken ct)
     {
         if (!RecordJson.IsId(context.JobId) || !RecordJson.IsId(context.Actor.TenantId) || !context.Actor.HasRole("member") ||
             context.Actor.TenantId != (!string.IsNullOrWhiteSpace(config["Auth:TenantId"]) ? config["Auth:TenantId"] : config["Data:Mode"] == "Demo" ? "demo" : null) ||
@@ -57,7 +62,7 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
         Dictionary<string,HashSet<string>> CandidateEvidence,JsonArray Candidates,JsonArray Evidence,HashSet<string> EvidenceIds,
         JsonObject Input,Dictionary<string,string>? WorkbookWireMap,bool SearchRerank,List<EvidenceCut> Cuts,JsonObject HashMaterial,string InputHash,double PreparationMs);
     private async Task<AiResult<T>> RunMeasuredAsync<T>(AiContext context,string operation,string text,ChoiceQuestion[] choices,NoulQuestion[] nouls,
-        Func<JsonObject,AiModel,HashSet<string>,IReadOnlyDictionary<string,HashSet<string>>,T> parse,CancellationToken ct)
+        Func<JsonObject,AiModel,HashSet<string>,JsonArray,T> parse,CancellationToken ct)
     {
         using var diagnostics=PipelineDiagnostics.BeginIfMissing(context.JobId,clock,logger);
         var runId="ai-run-"+Guid.NewGuid().ToString("N");
@@ -78,7 +83,7 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
         HashSet<string> testDocuments = [];
         if (context.PromptVersion == SkillSemanticMatching.Version || SkillChoiceMatching.IsVersion(context.PromptVersion))
             await new SkillDictionaryService(preparationRepository,fence,new(preparationRepository,clock),clock).RequireSemanticInputUnderFenceAsync(context,text,choices,nouls,ct);
-        var searchRerank = operation == "rerank" && context.PromptVersion is "search-rerank-v1" or "search-rerank-v2";
+        var searchRerank = operation == "rerank" && context.PromptVersion is "search-rerank-v1" or "search-rerank-v2" or "search-rerank-v3";
         ChatAccess? chat = null;
         ActorAccess[] sharedActors = [];
         if (context.ChatMembershipVersion is not null)
@@ -94,14 +99,14 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
                 ?? throw new DomainException(404, "NOT_FOUND");
             AccessPolicy.RequireRead(actor, session);
             await preparationAuthority.RequireSessionAsync(actor, session, ct);
-            if (operation == "knowledgeDraft" && context.PromptVersion == "knowledge-draft-v1")
+            if (operation == "knowledgeDraft")
             {
-                if (session.Text("ownerId") != actor.PrincipalId || session.Number("sourceVersion") != context.DataVersion || context.ConversationEvidenceIds is not { Length: > 0 }) throw new DomainException(409, "SOURCE_REVOKED");
+                if (context.PromptVersion != KnowledgeService.DraftPrompt || session.Text("ownerId") != actor.PrincipalId || session.Number("sourceVersion") != context.DataVersion || context.ConversationEvidenceIds is not { Length: > 0 }) throw new DomainException(409, "SOURCE_REVOKED");
                 foreach (var id in context.ConversationEvidenceIds.Distinct())
                 {
                     var record = (await preparationRepository.ReadAsync(RecordPartition.Conversation(actor.TenantId, context.SessionId), id, ct))?.Value;
                     if (record is null || record.Text("sessionId") != context.SessionId || record.Text("kind") is not ("message" or "outcome") || record.Text("kind") == "message" && record.Text("authorType") != "human") throw new DomainException(409, "SOURCE_REVOKED");
-                    conversationEvidence.Add(new JsonObject { ["id"] = id, ["text"] = record.Text("kind") == "message" ? record.Text("body") : record.Text("resolution") + ": " + record.Text("result") });
+                    conversationEvidence.Add(new JsonObject { ["id"] = id, ["kind"] = record.Text("kind"), ["text"] = record.Text("kind") == "message" ? record.Text("body") : record.Text("resolution") + ": " + record.Text("result") });
                 }
             }
             else if (context.PromptVersion == "knowledge-classify-v1")
@@ -169,10 +174,15 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
         }
         if (operation == "extractSkills" && context.PromptVersion is SpecificSkillRules.ContextPrompt or WorkbookRules.CellSkillPrompt)
             input["skillContextPolicy"] = SpecificSkillRules.ContextPolicy;
-        if (context.PromptVersion is WorkbookRules.Version or WorkbookRules.CellSkillPrompt || operation=="decide" && context.WorkbookSectionKind is not null)
+        var workbookRequest = context.PromptVersion is WorkbookRules.Version or WorkbookRules.BatchVersion or WorkbookRules.CellSkillPrompt ||
+            operation == "decide" && context.WorkbookSectionKind is not null;
+        if (workbookRequest)
         {
-            input["workbookPolicy"] = operation=="decide" ? "workbook-domain-v1" : context.PromptVersion;
+            input["workbookPolicy"] = operation == "decide" && context.PromptVersion != WorkbookRules.DomainPrompt
+                ? "workbook-domain-v1" : context.PromptVersion;
             input["sectionKind"] = context.WorkbookSectionKind;
+            if (operation is "structureWorkbook" or "extractSkills" && testDocuments.Count > 0)
+                input["syntheticWorkbook"] = true;
             foreach (var entry in evidence)
             {
                 var span = (await preparationRepository.ReadAsync(RecordPartition.Catalog(actor.TenantId), entry!["id"]!.GetValue<string>(), ct))!.Value;
@@ -181,16 +191,19 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
             }
         }
         Dictionary<string,string>? workbookWireMap = null;
-        if (context.PromptVersion is WorkbookRules.Version or WorkbookRules.CellSkillPrompt || operation=="decide" && context.WorkbookSectionKind is not null)
+        if (workbookRequest)
             (input, workbookWireMap) = WorkbookWire.Prepare(input);
         if (context.PromptVersion == SkillSemanticMatching.Version || SkillChoiceMatching.IsVersion(context.PromptVersion)) input = SkillSemanticBudget.Prepare(input, context.Evidence);
         if(SkillChoiceMatching.IsVersion(context.PromptVersion))input=SkillChoiceWire.Prepare(input,choices.Single());
-        if (searchRerank) input["groundingPolicy"] = "Reason must be an exact contiguous quotation from one cited evidence text. Omit unsuitable candidates; an empty items array means all unsuitable. Do not infer missing role or dates.";
+        if (searchRerank) input["groundingPolicy"] = "Select only relevant candidates and their supporting evidence IDs in order of relevance.";
         var hashMaterial = new JsonObject { ["input"] = input.DeepClone(), ["choices"] = AiCodecs.Node(choices), ["nouls"] = AiCodecs.Node(nouls),
             ["snapshots"] = AiCodecs.Node(snapshots.Distinct().ToArray()), ["operation"] = operation, ["prompt"] = context.PromptVersion,
             ["taxonomy"] = context.TaxonomyVersion, ["dataVersion"] = context.DataVersion, ["membershipVersion"] = context.ChatMembershipVersion, ["lastSequence"] = context.ChatLastSequence };
         if (operation == "structure" && context.PromptVersion == ProfilePipeline.WordEvidencePromptVersion)
             hashMaterial["wordEvidenceRef"] = AiCodecs.Node(context.Evidence.Single());
+        // Two batches can have the same wire IDs, positions and text. Never
+        // reuse an answer restored to another batch's storage IDs.
+        if (workbookWireMap is not null) hashMaterial["workbookEvidenceRefs"] = AiCodecs.Node(context.Evidence);
         if(choices.Length>0)hashMaterial["choiceProbabilityVersion"]=ChoiceProbabilityRules.Version;
         if(context.PipelineStage is not null)
             hashMaterial["dictionaryVersion"]=(await preparationRepository.ReadAsync(RecordPartition.Catalog(actor.TenantId),SkillDictionaryService.HeadId,ct))?.Value.Number("version")??0;
@@ -198,7 +211,8 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
         return new(actor,testDocuments,snapshots,candidateEvidence,candidates,evidence,evidenceIds,input,workbookWireMap,searchRerank,cuts,hashMaterial,inputHash,clock.GetElapsedTime(preparationStarted).TotalMilliseconds);
     }
     private async Task<AiResult<T>> ExecutePreparedAsync<T>(AiContext context,string operation,ChoiceQuestion[] choices,NoulQuestion[] nouls,
-        Func<JsonObject,AiModel,HashSet<string>,IReadOnlyDictionary<string,HashSet<string>>,T> parse,PreparedAiInput prepared,string runId,CancellationToken ct)
+        Func<JsonObject,AiModel,HashSet<string>,JsonArray,T> parse,PreparedAiInput prepared,string runId,CancellationToken ct,
+        InvitationDispatch? invitation = null)
     {
         using var executionStage=PipelineDiagnostics.Measure("ai_execution",operation,runId);
         var actor=prepared.Actor;var testDocuments=prepared.TestDocuments;var snapshots=prepared.Snapshots;
@@ -222,6 +236,11 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
             ["providerRequestIds"] = new JsonArray()
         };
         run["trace"] = trace;
+        if (invitation is not null)
+        {
+            trace["projectCount"] = invitation.Batch.Projects.Length;
+            trace["rankingVersion"] = InvitationRanking.Version;
+        }
         trace["evidenceCuts"] = AiCodecs.Node(cuts);
         trace["evidenceBytesPerCandidate"] = context.EvidenceBytesPerCandidate;
         await repository.CommitAsync(partition, [RecordWrite.Create(run)], ct);
@@ -234,10 +253,11 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
         var start = clock.GetTimestamp();
         var attempts = 0;
         AiFailure? failure = null;
+        DomainException? invitationAccessFailure = null;
         var inferenceNotDispatched=true;var providerRejected=false;
         T? result = default;
         var cacheHit = false;
-        var receipts=new AiResultReceipts(repository,clock);
+        var receipts=new AiResultReceipts(repository,clock,ledger);
         AiResultReceipts.Handle? durable=null;
         var status = AiStatus.NotEvaluated;
         string? pendingCacheKey = null;
@@ -254,8 +274,23 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
             }
             else
             {
-                var model = mock ? MockAiTransport.Model(operation) : AiModel.Read(config, operation == "decide" ? "Jev" : "Foundry", limits.OutputTokens);
-                var body = operation == "decide" ? AiCodecs.JevRequest(model, input, choices, nouls) : AiCodecs.FoundryRequest(model, operation, input, limits.OutputTokens);
+                var model = mock ? MockAiTransport.Model : AiModel.Read(config, limits.OutputTokens);
+                // Keep authoritative message IDs in the audit, fingerprint and stored draft only.
+                Dictionary<string, string>? draftSources = null;
+                if (operation == "knowledgeDraft")
+                {
+                    input = input.DeepClone().AsObject();
+                    draftSources = new(StringComparer.Ordinal);
+                    foreach (var source in input["evidence"]!.AsArray())
+                    {
+                        var localId = $"e{draftSources.Count + 1}";
+                        draftSources.Add(localId, source!.AsObject().Text("id"));
+                        source["id"] = localId;
+                    }
+                }
+                var body = invitation is not null ? invitation.Batch.Request(model, limits.OutputTokens)
+                    : operation == "decide" ? AiCodecs.DecisionRequest(model, input, choices, nouls, limits.OutputTokens)
+                    : AiCodecs.OpenAiRequest(model, operation, input, limits.OutputTokens);
                 if (searchRerank)
                 {
                     List<EvidenceCut> plannedCuts = [];
@@ -281,8 +316,8 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
                 if (inputBound > limits.InputTokens) throw new AiException(AiFailure.InputLimit);
                 if (operation == "decide")
                 {
-                    // Jev has no max-output parameter. Bound its fixed-shape response before sending.
-                    var outputBound = SkillChoiceMatching.IsVersion(context.PromptVersion)?SkillChoiceWire.OutputBound(model,choices.Single()):AiCodecs.JevOutputBound(choices, nouls);
+                    // Check that the complete distribution fits before reserving a call.
+                    var outputBound = SkillChoiceMatching.IsVersion(context.PromptVersion)?SkillChoiceWire.OutputBound(choices.Single()):AiCodecs.DecisionOutputBound(choices, nouls);
                     trace["outputByteBound"]=outputBound;
                     if(SkillChoiceMatching.IsVersion(context.PromptVersion)){trace["choiceWireVersion"]=SkillChoiceWire.Version;trace["choiceWireMapHash"]=Hash(RecordJson.Canonical(AiCodecs.Node(SkillChoiceWire.IdMap(choices.Single()))));trace["choiceNumericBytes"]=SkillChoiceWire.NumericBytes;}
                     if (outputBound > limits.OutputTokens) throw new AiException(AiFailure.OutputLimit);
@@ -324,25 +359,44 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
                         AiException? retry = null;
                         var auditSaveCompleted=false;
                         var requestSent = false; var responseReceived = false; var uncertain = false; var notDispatched = false;
-                        var dispatch = !mock && transport is IDispatchTrackingAiTransport ? new AiDispatchState() : null;
+                        // A phone may disconnect while an invitation batch is already being billed.
+                        // Respect cancellation through dispatch, then receive and settle that one
+                        // response within the provider deadline. Never start a subsequent batch.
+                        var responseToken = invitation is null ? deadline.Token : providerDeadline.Token;
+                        // Reproducible for support even when the response headers never arrive.
+                        // Do not transmit job, account, document, session or internal run IDs.
+                        var dispatch = !mock && transport is IDispatchTrackingAiTransport
+                            ? new AiDispatchState(ct) { ClientRequestId = Hash(FormattableString.Invariant($"openai-client-v1|{runId}|{attempt}")) }
+                            : null;
                         PipelineDiagnostics.Stage? providerStage=null;
                         try
                         {
                             providerStage=PipelineDiagnostics.Measure("provider_attempt",operation,runId);
                             await Save(deadline.Token);
                             auditSaveCompleted=true;
-                            requestSent = true;
-                            providerStage.TransportCalled();
-                            var request = dispatch is not null
-                                ? ((IDispatchTrackingAiTransport)transport).SendAsync(model, body, limits.OutputTokens * 16 + 4096, deadline.Token, dispatch)
-                                : (mock ? MockAiTransport.Instance : transport).SendAsync(model, body, limits.OutputTokens * 16 + 4096, deadline.Token);
+                            Task<AiWireResponse> Send()
+                            {
+                                requestSent = true;
+                                providerStage.TransportCalled();
+                                return dispatch is not null
+                                    ? ((IDispatchTrackingAiTransport)transport).SendAsync(model, body, limits.OutputTokens * 16 + 4096, responseToken, dispatch)
+                                    : (mock ? MockAiTransport.Instance : transport).SendAsync(model, body, limits.OutputTokens * 16 + 4096, responseToken);
+                            }
+                            var request = invitation is null ? Send() :
+                                await StartInvitationRequestAsync(actor, invitation, Send, deadline.Token);
                             _ = request.ContinueWith(t => { _ = t.Exception; }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-                            var response = await request.WaitAsync(deadline.Token);
+                            var response = await request.WaitAsync(responseToken);
                             responseReceived = true;
                             if (response.RequestId is not null) trace["providerRequestIds"]!.AsArray().Add(response.RequestId);
                             usage = response.Usage;
                             if (usage is not null && (usage.Input > limits.InputTokens || usage.Output > limits.OutputTokens)) throw new AiException(AiFailure.OutputLimit);
-                            result = parse(response.Body, model, workbookWireMap?.Keys.ToHashSet() ?? evidenceIds, candidateEvidence);
+                            result = parse(response.Body, model, (draftSources ?? workbookWireMap)?.Keys.ToHashSet() ?? evidenceIds, candidates);
+                            if (invitation is not null) trace["responseModel"] = response.Body.Text("model");
+                            if (draftSources is not null && result is KnowledgeSummary draft)
+                                result = (T)(object)new KnowledgeSummary(draft.Sections.Select(section => section with
+                                {
+                                    EvidenceIds = section.EvidenceIds.Select(id => draftSources[id]).ToArray()
+                                }).ToArray());
                             if (workbookWireMap is not null) result = WorkbookWire.Restore(result, workbookWireMap);
                             if (result is SpecificSkills skillResult)
                             {
@@ -352,13 +406,6 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
                                     }).ToArray() };
                                 result = (T)(object)SpecificSkillRules.Assess(skillResult, evidence.ToDictionary(e => e!["id"]!.GetValue<string>(), e => e!["text"]!.GetValue<string>()), sourceKind: "unresolved");
                             }
-                            if (searchRerank && result is Ranking ranking)
-                                foreach (var item in ranking.Items)
-                                {
-                                    var sent = candidates.Single(c => c!["id"]!.GetValue<string>() == item.CandidateId)!["evidence"]!.AsArray();
-                                    AiCodecs.Require(sent.Any(e => item.EvidenceIds.Contains(e!["id"]!.GetValue<string>()) &&
-                                        e!["text"]!.GetValue<string>().Contains(item.Reason, StringComparison.Ordinal)));
-                                }
                             status = AiStatus.Succeeded;
                         }
                         catch (AiException e)
@@ -410,7 +457,14 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
             if(result is Decisions validDecisions && validDecisions.Choices.Count>0)
                 trace["choiceProbabilityValidation"]=AiCodecs.Node(validDecisions.Choices.ToDictionary(p=>p.Key,p=>ChoiceProbabilityRules.Validate(p.Value.Probabilities.Values)));
             using(var validationStage=PipelineDiagnostics.Measure("post_response_sources",operation,runId))
-                await guard.RequireSnapshotsAsync(actor,snapshots.Distinct(),deadline.Token);
+            {
+                if (invitation is null) await guard.RequireSnapshotsAsync(actor,snapshots.Distinct(),deadline.Token);
+                else await fence.BeforeEffectsAsync(actor.TenantId, async token =>
+                {
+                    await invitation.RequireCurrent(token);
+                    return true;
+                }, CancellationToken.None);
+            }
             if(durable is {Result:null})
                 await receipts.CompleteAsync(durable,result,trace.Text("cachedFromRunId") is {Length:>0} origin?origin:runId,deadline.Token);
             if (pendingCacheKey is not null)
@@ -418,6 +472,13 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
         }
         catch (AiException e) { failure = e.Failure;if(e.Failure is AiFailure.Timeout or AiFailure.Cancelled)AccessFence.MarkUncertainResult();if(e.Failure is AiFailure.Timeout or AiFailure.Cancelled)PipelineDiagnostics.Cancel(ct.IsCancellationRequested?"job_or_caller_cancelled":providerDeadline.IsCancellationRequested?"ai_deadline":"provider_timeout"); if (e.ValidationIssue is not null) trace["validationIssue"] = e.ValidationIssue.ToString(); }
         catch (OperationCanceledException) { AccessFence.MarkUncertainResult();PipelineDiagnostics.Cancel(ct.IsCancellationRequested?"job_or_caller_cancelled":"ai_deadline");failure = ct.IsCancellationRequested ? AiFailure.Cancelled : AiFailure.Timeout; }
+        catch (DomainException e) when (invitation is not null)
+        {
+            // Keep the response private, settle the audit, and preserve the original
+            // access error so the caller cannot mistake revocation for an empty search.
+            invitationAccessFailure = e;
+            failure = e.Status < 500 ? AiFailure.Unauthorized : AiFailure.Busy;
+        }
         catch (Azure.RequestFailedException) { AccessFence.MarkUncertainResult();failure = AiFailure.Unavailable; }
         catch (Exception e) when (e is Azure.Identity.AuthenticationFailedException or Azure.Identity.CredentialUnavailableException)
         { failure = AiFailure.Unauthorized; }
@@ -435,6 +496,7 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
             cacheHit = false;
             status = attempts == 0 && failure is AiFailure.Stopped or AiFailure.Budget or AiFailure.Busy ? AiStatus.BudgetStopped : AiStatus.Failed;
         }
+        if (cacheHit) status = AiStatus.Succeeded;
         run["status"] = status switch { AiStatus.Succeeded => "succeeded", AiStatus.BudgetStopped => "budget_stopped", AiStatus.NotEvaluated => "not_evaluated", _ => "failed" };
         run["errorCode"] = status == AiStatus.BudgetStopped ? "AI_BUDGET_STOPPED" : failure is null ? null : "AI_" + failure.ToString()!.ToUpperInvariant();
         trace["durationMs"] = (long)clock.GetElapsedTime(start).TotalMilliseconds;
@@ -442,7 +504,8 @@ public sealed class AiService(IConfiguration config, IPrimaryRepository reposito
         trace["pipelineDiagnostics"]=PipelineDiagnostics.Snapshot();
         using var finalSave = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await Save(finalSave.Token);
-        return new(cacheHit ? AiStatus.Succeeded : status, result, runId, failure, cacheHit){InferenceNotDispatched=inferenceNotDispatched,ProviderRejected=providerRejected};
+        if (invitationAccessFailure is not null) throw invitationAccessFailure;
+        return new(status, result, runId, failure, cacheHit){InferenceNotDispatched=inferenceNotDispatched,ProviderRejected=providerRejected};
     }
     private static string Hash(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
 }

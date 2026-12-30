@@ -150,13 +150,13 @@ def fault_matrix():
     spec.loader.exec_module(protocol)
     task = {'questionId': 'fixed-fault-q', 'candidateSha256': 'fixed-fault-hash', 'order': 'original', 'attempt': 1,
             'input': {'question': '架空課題', 'candidates': [{'candidateId': 'a', 'evidence': [{'id': 'e', 'text': '架空の対応'}]}]}}
-    item = {'candidateId': 'a', 'reason': '対応', 'evidenceIds': ['e']}
+    item = {'candidateId': 'a', 'evidenceIds': ['e']}
     cases = [('valid_empty', '{"items":[]}', None, 'success', None, 1),
              ('invalid_json', 'invalid', None, 'failed', 'parse_failure', 4),
              ('duplicate_json_key', '{"items":[],"items":[]}', None, 'failed', 'parse_failure', 4),
              ('invented_candidate', json.dumps({'items': [{**item, 'candidateId': 'fake'}]}), None, 'failed', 'grounding_failure', 1),
              ('invented_evidence', json.dumps({'items': [{**item, 'evidenceIds': ['fake']}]}), None, 'failed', 'grounding_failure', 1),
-             ('unsupported_quote', json.dumps({'items': [{**item, 'reason': '本人は責任者'}]}), None, 'failed', 'grounding_failure', 1),
+             ('missing_evidence', json.dumps({'items': [{**item, 'evidenceIds': []}]}), None, 'failed', 'grounding_failure', 1),
              ('refused', '{}', 'content_filter', 'refused', 'refused', 1),
              ('truncated', '{}', 'length', 'truncated', 'truncated', 1),
              ('http429', '{}', 429, 'failed', 'http_429', 1),

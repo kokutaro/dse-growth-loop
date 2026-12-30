@@ -127,6 +127,12 @@ public sealed class SyntheticTestProfileTests
         var contracts=new List<object>();
         foreach(var kind in new[]{"person","document","documentVersion","evidenceSpan","experience","job","searchUnit","syntheticImportBudget"})
             contracts.AddRange((await h.Store.QueryAsync(RecordPartition.Catalog("demo"),kind,null,null,100,null,default)).Items.Where(r=>SyntheticTestAccess.IsTest(r.Value)).Select(r=>(object)new{schema=RecordJson.ContractKinds[kind],value=r.Value}));
+        // Exercise the Live configuration contract using a separate in-memory record, without dispatching.
+        var store = new MemoryRecordStore();
+        var budget = SyntheticImportBudget.Create(doc, LiveBudgetConfig(), DateTimeOffset.UtcNow);
+        await store.CommitAsync(RecordPartition.Catalog("demo"), [RecordWrite.Create(budget)], default);
+        var saved = await store.ReadAsync(RecordPartition.Catalog("demo"), budget.Text("id"), default);
+        contracts.Add(new { schema = "SyntheticImportBudget", value = saved!.Value });
         var root=new DirectoryInfo(AppContext.BaseDirectory);while(root is not null&&!File.Exists(Path.Combine(root.FullName,"DseGrowthLoop.slnx")))root=root.Parent;
         var output=Path.Combine(root!.FullName,"tests/Dse.Tests/TestResults");Directory.CreateDirectory(output);
         await File.WriteAllTextAsync(Path.Combine(output,"synthetic-test-contract.json"),JsonSerializer.Serialize(contracts));
@@ -178,7 +184,10 @@ public sealed class SyntheticTestProfileTests
     private static IConfigurationRoot LiveBudgetConfig()
     {
         var config=SkillSemanticTestRuntime.Config();
-        foreach(var (key,value) in new Dictionary<string,string>{["Foundry:Endpoint"]="https://synthetic-test.openai.azure.com/",["Foundry:ModelId"]="gpt-6-luna",["Foundry:ModelVersion"]="2026-09-22",["Foundry:Deployment"]="dse-luna6-eval",["Foundry:Region"]="eastus",["Foundry:Sku"]="GlobalStandard",["Foundry:InputUsdPerMillion"]="0.2",["Foundry:OutputUsdPerMillion"]="1.2",["Foundry:OutputLimit"]="4096"})config[key]=value;
+        config["OpenAI:ModelId"] = "gpt-test-2026-03-17";
+        config["OpenAI:InputUsdPerMillion"] = "0.2";
+        config["OpenAI:OutputUsdPerMillion"] = "1.2";
+        config["OpenAI:OutputLimit"] = "8000";
         return config;
     }
     [Fact]
@@ -186,6 +195,10 @@ public sealed class SyntheticTestProfileTests
     {
         using var h=new SyntheticHarness();var p=await h.Person();var r=await h.Upload(p);var doc=await h.Read(r.Body!["documentId"]!.GetValue<string>());
         var config=LiveBudgetConfig();var budget=SyntheticImportBudget.Create(doc,config,DateTimeOffset.UtcNow);
+        var snapshot = budget["configuration"]!.AsObject();
+        Assert.Equal("workbook-import-v3", snapshot.Text("budgetVersion"));
+        Assert.Equal("OpenAI", snapshot["openai"]!.AsObject().Text("provider"));
+        Assert.Equal(7m * (snapshot.Number("inputTokens") * 0.2m + snapshot.Number("outputTokens") * 1.2m) / 1_000_000m, snapshot["maximumUsd"]!.GetValue<decimal>());
         var old=await h.Read(budget.Text("id"));await h.Store.CommitAsync(RecordPartition.Catalog("demo"),[RecordWrite.Replace(budget,old.Text("etag"))],default);
         Task<AiFailure?> Reserve(string operation,string run)=>h.Fence.RunAsync<AiFailure?>("demo",async ct=>{try{await SyntheticImportBudget.ReserveAsync(h.Repo,config,SyntheticHarness.Operator,[doc.Text("id")],operation,operation=="decide"?ProfilePipeline.PromptVersion:WorkbookRules.CellSkillPrompt,run,1,ct);return null;}catch(AiException e){return e.Failure;}},default);
         await Reserve("extractSkills","unknown-send-1");

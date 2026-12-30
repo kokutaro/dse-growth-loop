@@ -4,7 +4,7 @@ using Dse.Domain;
 
 namespace Dse.Infrastructure;
 
-// Explicit dummy data for the manual-analysis demonstration. Calling this requires Demo/Mock opt-in at the composition root.
+// Explicit dummy data for the manual-analysis demonstration. Seeding never requests inference.
 public static class BusinessAnalysisDemoFixtures
 {
     public static async Task SeedAsync(IRecordStore store, CancellationToken ct, string tenant = "demo")

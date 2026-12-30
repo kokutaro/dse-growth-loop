@@ -8,6 +8,8 @@
 
 2026-10-11の追加ランタイム契約は [匿名ワークスペース](openapi-workspace-v1.json)、[手動分析](openapi-business-analysis-v1.json)、[公開知識](openapi-knowledge-v1.json)。独立表示名同意のprivate保存stateはSession schemaに定義し、匿名DTOへは出さない。新Live traceは未測定RUをnullとして区別する。実環境の受入は別の検証である。
 
+2026-12-28 に [匿名ワークスペースの契約](openapi-workspace-v1.json) に協力者の AI 検索を追加した。登録語検索は従来の GET、AI 検索は明示操作の POST を使う。実行記録は `AiRun.operation=matchInvitation`。技術欄と担当作業から実務を推定した場合は `inferredPractice` と、`match` 内の確からしさ・裏付けの種類を返す。[送信項目・配点・閲覧条件](../anonymous-workspace-contract.md#匿名の協力候補とスキルの照合) と [検証結果](../validation-results/20261228-anonymous-matching/multi-evidence.md) を参照。
+
 ## 契約の入口
 
 | 資料 | 内容 |
